@@ -30,6 +30,34 @@ def test_message_translation():
     assert to_openai_tools([{"name": "t", "description": "d", "input_schema": {"type": "object"}}])[0]["function"]["parameters"] == {"type": "object"}
 
 
+def test_openai_is_the_default_and_uses_reasoning_model_settings(monkeypatch):
+    cfg = LLMConfig()
+    assert cfg.provider == "openai" and {a.model for a in cfg.agents.values()} == {"gpt-6.1-terra"}
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    p = make_provider(cfg)
+    assert p.token_param == "max_completion_tokens" and not p.send_temperature and p.min_output_tokens == 8000
+
+
+def test_reasoning_settings_reach_the_request():
+    sent = {}
+
+    class C:
+        completions = None
+
+        def create(self, **kw):
+            sent.update(kw)
+            return NS(model=kw["model"], usage=NS(prompt_tokens=1, completion_tokens=1),
+                      choices=[NS(finish_reason="stop", message=NS(content="hi", tool_calls=None))])
+    c = C()
+    c.completions = c
+    p = object.__new__(OpenAICompatibleProvider)
+    p.name, p._client = "openai", NS(chat=c)
+    p.token_param, p.send_temperature, p.min_output_tokens = "max_completion_tokens", False, 8000
+    p.complete(model="gpt-6.1-terra", system="s", messages=[{"role": "user", "content": "x"}], tools=[],
+               max_tokens=2000, temperature=0.0)
+    assert sent["max_completion_tokens"] == 8000 and "temperature" not in sent and "max_tokens" not in sent
+
+
 def test_groq_config_uses_one_model_and_needs_a_key(monkeypatch):
     cfg = LLMConfig(provider="groq")
     assert {a.model for a in cfg.agents.values()} == {"openai/gpt-oss-120b"}
@@ -71,6 +99,7 @@ def test_full_case_runs_through_the_openai_wire_format(dataset):
     case = _case(h, want_high=False, category="MISSING_TARIFF")
     p = object.__new__(OpenAICompatibleProvider)
     p.name, p._client = "groq", NS(chat=FakeChat())
+    p.token_param, p.send_temperature, p.min_output_tokens = "max_tokens", True, 0
     cfg = LLMConfig(provider="groq")
     _, _, out = start(Deps(case, h.index, h.pipe.store, p, cfg, uuid.uuid4()))
     assert out["status"] == "READY_FOR_REVIEW"

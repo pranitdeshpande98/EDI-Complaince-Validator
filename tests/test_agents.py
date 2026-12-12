@@ -34,7 +34,7 @@ def _case(harness, want_high: bool | None = None, category: str | None = None):
 
 
 def _deps(harness, case, provider):
-    return Deps(case, harness.index, harness.pipe.store, provider, LLMConfig(), uuid.uuid4())
+    return Deps(case, harness.index, harness.pipe.store, provider, LLMConfig(provider="anthropic"), uuid.uuid4())
 
 
 def test_baseline_end_to_end_on_dev(harness):

@@ -4,6 +4,7 @@ Newest first. Each entry: decision, reason.
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-12-12 | OpenAI is the default provider (gpt-6.1-terra for all agents); Anthropic and Groq stay selectable per run | Owner's choice; terra fits the $0.05/case target better than the larger models |
 | 2026-12-12 | Added an OpenAI-compatible provider (Groq gpt-oss-120b, local Ollama) next to Anthropic; chosen per run | Lower cost; same model family as the owner's HR assistant |
 | 2026-12-12 | RAG retrieval = customer + PO-date filter, then structured lookups, then hybrid keyword + vector (RRF); local bge-small embeddings (384 dims) | Exact codes (C310, ZOKT, material numbers) need keyword search; wording varies; documents stay local |
 | 2026-12-12 | Anthropic models for agents and evals (`config/llm.yaml`); local Ollama remains optional for development | Owner's choice |

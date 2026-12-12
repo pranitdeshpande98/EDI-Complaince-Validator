@@ -1,6 +1,7 @@
 """Agent evals (Phase 2 gate) and retrieval evals.
 
     uv run edi-price-eval-agents --data data --split dev --provider anthropic   # needs ANTHROPIC_API_KEY
+    uv run edi-price-eval-agents --data data --split dev --provider openai      # needs OPENAI_API_KEY
     uv run edi-price-eval-agents --data data --split dev --provider groq        # needs GROQ_API_KEY
     uv run edi-price-eval-agents --data data --split dev --provider baseline    # no model: tools-only baseline
     uv run edi-price-eval-retrieval --data data                                 # no model
@@ -199,7 +200,7 @@ def main_agents() -> None:
     ap = argparse.ArgumentParser(description="Run the agent eval")
     ap.add_argument("--data", type=Path, default=Path("data"))
     ap.add_argument("--split", default="dev", choices=["dev", "test"])
-    ap.add_argument("--provider", default="baseline", choices=["baseline", "anthropic", "groq", "ollama"])
+    ap.add_argument("--provider", default="baseline", choices=["baseline", "openai", "anthropic", "groq", "ollama"])
     ap.add_argument("--limit", type=int)
     a = ap.parse_args()
     rep = evaluate_agents(a.data, a.split, a.provider, a.limit)

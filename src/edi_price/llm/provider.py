@@ -103,19 +103,24 @@ def to_openai_tools(tools: list[dict]) -> list[dict]:
 class OpenAICompatibleProvider:
     """Any OpenAI-compatible endpoint: Groq, OpenRouter, Together, a local Ollama, OpenAI itself."""
 
-    def __init__(self, name: str, base_url: str, api_key_env: str, timeout: float = 60.0):
+    def __init__(self, name: str, base_url: str, api_key_env: str, timeout: float = 120.0,
+                 token_param: str = "max_tokens", send_temperature: bool = True, min_output_tokens: int = 0):
         from openai import OpenAI
         key = os.environ.get(api_key_env)
         if not key:
             raise LLMUnavailable(f"{api_key_env} is not set (see .env.example)")
         self.name = name
+        self.token_param, self.send_temperature, self.min_output_tokens = token_param, send_temperature, min_output_tokens
         self._client = OpenAI(base_url=base_url, api_key=key, timeout=timeout, max_retries=3)
 
     def complete(self, *, model, system, messages, tools, max_tokens, temperature) -> LLMResponse:
         t = time.monotonic()
+        kwargs = {self.token_param: max(max_tokens, self.min_output_tokens)}
+        if self.send_temperature:              # reasoning models accept only the default temperature
+            kwargs["temperature"] = temperature
         r = self._client.chat.completions.create(
             model=model, messages=to_openai_messages(system, messages), tools=to_openai_tools(tools) or None,
-            max_tokens=max_tokens, temperature=temperature)
+            **kwargs)
         msg = r.choices[0].message
         calls, content = [], []
         if msg.content:
@@ -186,7 +191,10 @@ def make_provider(cfg: LLMConfig) -> LLMProvider:
     spec = cfg.providers.get(cfg.provider)
     if not spec or "base_url" not in spec:
         raise LLMUnavailable(f"unknown provider {cfg.provider!r} (see config/llm.yaml)")
-    return OpenAICompatibleProvider(cfg.provider, spec["base_url"], spec["api_key_env"])
+    return OpenAICompatibleProvider(cfg.provider, spec["base_url"], spec["api_key_env"],
+                                    token_param=spec.get("token_param", "max_tokens"),
+                                    send_temperature=spec.get("send_temperature", True),
+                                    min_output_tokens=spec.get("min_output_tokens", 0))
 
 
 def load_prompt(agent: str, version: str = "v1") -> tuple[str, str]:

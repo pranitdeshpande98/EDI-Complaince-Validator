@@ -1,4 +1,4 @@
-.PHONY: setup up up-llm down migrate generate generate-small eval-tools eval-retrieval eval-baseline eval-dev eval-test test test-db lint fmt clean-data
+.PHONY: setup up up-llm down migrate generate generate-small eval-tools eval-retrieval eval-baseline eval-dev eval-test eval-dev-groq test test-db lint fmt clean-data
 
 setup:
 	uv sync
@@ -32,6 +32,9 @@ eval-baseline:
 
 eval-dev:
 	set -a; . ./.env; set +a; uv run edi-price-eval-agents --data data --split dev --provider anthropic
+
+eval-dev-groq:
+	set -a; . ./.env; set +a; uv run edi-price-eval-agents --data data --split dev --provider groq
 
 eval-test:
 	set -a; . ./.env; set +a; uv run edi-price-eval-agents --data data --split test --provider anthropic

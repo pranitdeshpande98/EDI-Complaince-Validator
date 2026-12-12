@@ -1,7 +1,18 @@
-# LLM settings per agent. Provider "anthropic" needs ANTHROPIC_API_KEY in .env.
+# LLM settings. Pick the provider here, with LLM_PROVIDER in .env, or with --provider on the eval command.
+# anthropic needs ANTHROPIC_API_KEY; groq needs GROQ_API_KEY.
 # Prices (USD per million tokens) from the Anthropic pricing page, checked 2026-12-12;
 # used only to report cost per case.
 provider: anthropic
+providers:
+  anthropic: {}                                  # per-agent models below
+  groq:                                          # OpenAI-compatible endpoint; one model for all agents
+    base_url: https://api.groq.com/openai/v1
+    api_key_env: GROQ_API_KEY
+    model: openai/gpt-oss-120b
+  ollama:                                        # local, optional (make up-llm)
+    base_url: http://localhost:11434/v1
+    api_key_env: OLLAMA_API_KEY                  # any non-empty value
+    model: gpt-oss:20b
 agents:
   ROOT_CAUSE:   {model: claude-sonnet-5-5, max_tokens: 2000, temperature: 0.0}
   JUDGE:        {model: claude-sonnet-5-5, max_tokens: 1200, temperature: 0.0}
@@ -12,6 +23,8 @@ pricing_usd_per_mtok:
   claude-sonnet-5-5: {input: 2.00, output: 10.00}
   claude-haiku-5-5:  {input: 0.10, output: 0.50}
   claude-opus-5-5:   {input: 4.00, output: 20.00}
+  openai/gpt-oss-120b: {input: 0.15, output: 0.60}   # Groq pricing, checked 2026-12-12
+  gpt-oss:20b:       {input: 0.00, output: 0.00}     # local
 targets:
   max_cost_usd_per_case: 0.05
   max_latency_seconds_p95: 60

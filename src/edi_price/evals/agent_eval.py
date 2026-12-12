@@ -1,6 +1,7 @@
 """Agent evals (Phase 2 gate) and retrieval evals.
 
     uv run edi-price-eval-agents --data data --split dev --provider anthropic   # needs ANTHROPIC_API_KEY
+    uv run edi-price-eval-agents --data data --split dev --provider groq        # needs GROQ_API_KEY
     uv run edi-price-eval-agents --data data --split dev --provider baseline    # no model: tools-only baseline
     uv run edi-price-eval-retrieval --data data                                 # no model
 
@@ -52,19 +53,19 @@ class Harness:
         return rpo, line
 
 
-def _provider(name: str) -> LLMProvider:
+def _provider(name: str, cfg: LLMConfig) -> LLMProvider:
     if name == "baseline":
         from edi_price.agents.baseline import BaselineProvider
         return BaselineProvider()
-    from edi_price.llm.provider import AnthropicProvider
-    return AnthropicProvider()
+    from edi_price.llm.provider import make_provider
+    return make_provider(cfg)
 
 
 def evaluate_agents(data_dir: Path, split: str = "dev", provider_name: str = "baseline", limit: int | None = None,
                     harness: Harness | None = None) -> dict:
     h = harness or Harness(data_dir)
-    cfg = LLMConfig()
-    provider = _provider(provider_name)
+    cfg = LLMConfig(provider=None if provider_name == "baseline" else provider_name)
+    provider = _provider(provider_name, cfg)
     labels = _jsonl(data_dir / "eval" / f"{split}.jsonl")[: limit or None]
     rows, latency, costs = [], [], []
     for lb in labels:
@@ -198,7 +199,7 @@ def main_agents() -> None:
     ap = argparse.ArgumentParser(description="Run the agent eval")
     ap.add_argument("--data", type=Path, default=Path("data"))
     ap.add_argument("--split", default="dev", choices=["dev", "test"])
-    ap.add_argument("--provider", default="baseline", choices=["baseline", "anthropic"])
+    ap.add_argument("--provider", default="baseline", choices=["baseline", "anthropic", "groq", "ollama"])
     ap.add_argument("--limit", type=int)
     a = ap.parse_args()
     rep = evaluate_agents(a.data, a.split, a.provider, a.limit)

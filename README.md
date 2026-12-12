@@ -31,7 +31,9 @@ or deal that proves the correct price, and asks a reviewer what to do.
 - **Guardrails:** per-agent tool allowlist, customer bound from the case, citations limited to retrieved
   chunks, numbers checked against tool output, cross-customer leakage scan, run limits.
 - **Evals:** `make eval-retrieval` (no model), `make eval-baseline` (tools-only scripted agent),
-  `make eval-dev` / `make eval-test` (Anthropic; reported numbers come from `test`).
+  `make eval-dev` / `make eval-test` (Anthropic) or `make eval-dev-groq` (Groq, gpt-oss-120b); reported
+  numbers come from `test`. Providers are set in `config/llm.yaml` (Anthropic, or any OpenAI-compatible
+  endpoint such as Groq or a local Ollama).
 
 | Check (seed 7, 6 months) | Result |
 | --- | --- |
@@ -74,6 +76,7 @@ make eval-tools               # score the Phase 1 tools against the labels
 make eval-retrieval           # evidence retrieval recall, no model
 make eval-baseline            # whole agent workflow with the scripted tools-only baseline
 make eval-dev                 # agents on Anthropic (set ANTHROPIC_API_KEY in .env)
+make eval-dev-groq            # agents on Groq gpt-oss-120b (set GROQ_API_KEY in .env)
 make test                     # unit + generator + Phase 1 gate tests
 DATABASE_URL=... make test-db # RLS / role / audit tests against Postgres
 ```

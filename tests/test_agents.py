@@ -180,3 +180,10 @@ def test_numbers_with_dollar_signs_and_units_are_accepted(harness):
 
     _, _, out = start(_deps(harness, case, ScriptedProvider(dollars)))
     assert out["status"] == "READY_FOR_REVIEW"
+
+
+def test_limit_spreads_cases_across_categories():
+    from edi_price.evals.agent_eval import _spread
+    labels = [{"categories": [c]} for c in ["A"] * 5 + ["B"] * 5 + ["C"] * 5] + [{"categories": []}]
+    picked = _spread(labels, 8)
+    assert len(picked) == 8 and {(p["categories"] or ["ESCALATE"])[0] for p in picked} == {"A", "B", "C", "ESCALATE"}

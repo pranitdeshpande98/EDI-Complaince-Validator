@@ -1,0 +1,17 @@
+# LLM settings per agent. Provider "anthropic" needs ANTHROPIC_API_KEY in .env.
+# Prices (USD per million tokens) from the Anthropic pricing page, checked 2026-12-12;
+# used only to report cost per case.
+provider: anthropic
+agents:
+  ROOT_CAUSE:   {model: claude-sonnet-5-5, max_tokens: 2000, temperature: 0.0}
+  JUDGE:        {model: claude-sonnet-5-5, max_tokens: 1200, temperature: 0.0}
+  SHEET_REVIEW: {model: claude-sonnet-5-5, max_tokens: 2000, temperature: 0.0}
+  COMMS:        {model: claude-sonnet-5-5, max_tokens: 1500, temperature: 0.2}
+fallback_model: claude-haiku-5-5
+pricing_usd_per_mtok:
+  claude-sonnet-5-5: {input: 2.00, output: 10.00}
+  claude-haiku-5-5:  {input: 0.10, output: 0.50}
+  claude-opus-5-5:   {input: 4.00, output: 20.00}
+targets:
+  max_cost_usd_per_case: 0.05
+  max_latency_seconds_p95: 60

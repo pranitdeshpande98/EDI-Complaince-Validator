@@ -4,6 +4,12 @@ Newest first. Each entry: decision, reason.
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-12-12 | RAG retrieval = customer + PO-date filter, then structured lookups, then hybrid keyword + vector (RRF); local bge-small embeddings (384 dims) | Exact codes (C310, ZOKT, material numbers) need keyword search; wording varies; documents stay local |
+| 2026-12-12 | Anthropic models for agents and evals (`config/llm.yaml`); local Ollama remains optional for development | Owner's choice |
+| 2026-12-12 | The judge runs rule checks first and calls the LLM only if all pass | Facts are fixed by code; saves cost |
+| 2026-12-12 | Tools-only scripted baseline runs the same workflow and evals without a model | CI without an API key; a bar the LLM must beat |
+| 2026-12-12 | A high-amount confirmation is a mandatory review, not counted as an escalation in evals | It is a gate, not uncertainty |
+| 2026-12-12 | Checkpointer is in-memory in Phase 2; Postgres checkpointer and long-term memory reads arrive with the dashboard (Phase 5) | Nothing persists cases until the API exists |
 | 2026-12-12 | Price sheets come as **approved** workbooks (what SAP received) and **drafts** (what Sales submitted, reviewed by A1); the price store reads approved sheets only | Seeded draft errors must not corrupt expected prices |
 | 2026-12-12 | "Customer on the previous price" is attributed by what changed: only ZOKT → missing tariff; only a deal → expired/missing allowance; maintained after the order → price maintained after order; otherwise customer error | Makes single causes unambiguous (98–100%) |
 | 2026-12-12 | SAP rows of a revised PO are analysed against the newest PO version; SAP re-prices the revision with what it knows at that time | A revision supersedes the original |

@@ -1,4 +1,4 @@
-.PHONY: setup up up-llm down migrate generate generate-small eval-tools test test-db lint fmt clean-data
+.PHONY: setup up up-llm down migrate generate generate-small eval-tools eval-retrieval eval-baseline eval-dev eval-test test test-db lint fmt clean-data
 
 setup:
 	uv sync
@@ -23,6 +23,18 @@ generate-small:
 
 eval-tools:
 	uv run edi-price-eval-tools --data data
+
+eval-retrieval:
+	uv run edi-price-eval-retrieval --data data
+
+eval-baseline:
+	uv run edi-price-eval-agents --data data --split dev --provider baseline
+
+eval-dev:
+	set -a; . ./.env; set +a; uv run edi-price-eval-agents --data data --split dev --provider anthropic
+
+eval-test:
+	set -a; . ./.env; set +a; uv run edi-price-eval-agents --data data --split test --provider anthropic
 
 test:
 	uv run pytest -q

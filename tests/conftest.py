@@ -1,4 +1,6 @@
 import os
+
+os.environ.setdefault("EMBEDDER", "hash")   # fast deterministic embeddings in tests
 from datetime import date
 from pathlib import Path
 

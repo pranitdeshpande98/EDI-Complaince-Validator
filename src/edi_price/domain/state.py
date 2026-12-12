@@ -230,7 +230,7 @@ class RuleCheck(Strict):
     name: Literal["numbers_match_tools", "citations_valid", "citations_customer_scope",
                   "citations_effective_on_po_date", "category_allowed", "no_cross_customer",
                   "recipient_approved", "no_cost_leak", "no_unauthorized_commitment",
-                  "template_used", "schema_valid"]
+                  "template_used", "schema_valid", "category_matches_hypotheses", "numbers_in_text_match_tools"]
     passed: bool
     detail: str | None = None
 
@@ -242,6 +242,7 @@ class JudgeVerdict(Strict):
     verdict: Verdict
     reasons: list[str] = Field(default_factory=list, max_length=10)
     revise_instructions: str | None = Field(default=None, max_length=800)
+    rubric: dict[Literal["clear", "correct", "actionable"], int] | None = None   # 1-5 each
 
     @model_validator(mode="after")
     def _consistent(self) -> JudgeVerdict:

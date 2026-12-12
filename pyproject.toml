@@ -12,6 +12,9 @@ dependencies = [
     "sqlalchemy>=2.0",
     "alembic>=1.13",
     "psycopg[binary]>=3.2",
+    "langgraph>=1.3.3",
+    "anthropic>=2.20.0",
+    "fastembed>=0.9.1",
 ]
 
 [dependency-groups]
@@ -23,6 +26,8 @@ dev = [
 [project.scripts]
 synthgen = "synthgen.cli:main"
 edi-price-eval-tools = "edi_price.evals.tools_eval:main"
+edi-price-eval-agents = "edi_price.evals.agent_eval:main_agents"
+edi-price-eval-retrieval = "edi_price.evals.agent_eval:main_retrieval"
 
 [build-system]
 requires = ["hatchling"]

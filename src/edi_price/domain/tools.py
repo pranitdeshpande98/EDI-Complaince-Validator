@@ -173,7 +173,8 @@ class Tools(Protocol):
 TOOL_ALLOWLIST: dict[str, set[str]] = {
     "ROOT_CAUSE": {
         "convert_uom", "lookup_price_row", "build_waterfall", "test_price_hypotheses",
-        "price_history", "search_evidence", "read_memory", "ask_human",
+        "price_history", "search_evidence", "find_tariff_notices", "find_deals", "find_price_change_letters",
+        "get_customer_documents", "read_memory", "ask_human",
     },
     "SHEET_REVIEW": {
         "sheet_diff", "anomaly_scores", "price_history", "search_evidence",

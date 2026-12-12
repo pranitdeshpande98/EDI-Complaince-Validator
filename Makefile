@@ -1,4 +1,4 @@
-.PHONY: setup up up-llm down migrate generate generate-small test test-db lint fmt clean-data
+.PHONY: setup up up-llm down migrate generate generate-small eval-tools test test-db lint fmt clean-data
 
 setup:
 	uv sync
@@ -20,6 +20,9 @@ generate:
 
 generate-small:
 	uv run synthgen --out data --seed 42 --days 14 --pos-per-day 40
+
+eval-tools:
+	uv run edi-price-eval-tools --data data
 
 test:
 	uv run pytest -q

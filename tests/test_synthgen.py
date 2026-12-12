@@ -140,13 +140,17 @@ def test_eval_sets(dataset):
 
 def test_price_sheets_and_seeded_errors(dataset):
     out, summary = dataset
-    sheets = sorted((out / "inbox" / "price_sheets").glob("*.xlsx"))
-    assert len(sheets) == summary["sheet_versions"]
-    ws = load_workbook(sheets[-1], read_only=True).active
+    folder = out / "inbox" / "price_sheets"
+    approved = sorted(p for p in folder.glob("*.xlsx") if not p.stem.endswith("_draft"))
+    assert len(approved) == summary["sheet_versions"]
+    ws = load_workbook(approved[-1], read_only=True).active
     header = next(ws.iter_rows(max_row=1, values_only=True))
     assert header[:3] == ("Bill-To", "Ship-To", "Material") and "ZOKT" in header and "Maintained On" in header
-    for lb in _jsonl(out / "labels" / "sheet_labels.jsonl"):
-        wb = load_workbook(sheets[lb["sheet_version"] - 1], read_only=True)
+    labels = _jsonl(out / "labels" / "sheet_labels.jsonl")
+    assert labels
+    for lb in labels:
+        assert lb["file"].endswith("_draft.xlsx")
+        wb = load_workbook(folder / lb["file"], read_only=True)
         assert wb.active.max_row >= lb["excel_row"]
 
 

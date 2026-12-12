@@ -114,18 +114,36 @@ class PriceBook:
                                  customers=fc, amounts=amounts))
 
         win = max(2, min(14, self.cfg.days // 3))
+        busy: dict[tuple, list[tuple[date, date]]] = {}     # no overlapping deals of one kind per item
+
+        def free(cid: str, code: str, s: date, e: date) -> list[str]:
+            return [x for x in m.customers[cid].assortment
+                    if all(e < a - timedelta(days=1) or s > b + timedelta(days=1)
+                           for a, b in busy.get((cid, code, x), []))]
+
+        def take(cid: str, code: str, s: date, e: date, n: int) -> list[str]:
+            pool = free(cid, code, s, e)
+            chosen = rng.sample(pool, min(n, len(pool)))
+            for x in chosen:
+                busy.setdefault((cid, code, x), []).append((s, e))
+            return chosen
+
         for cid in cust_ids:
             cust = m.customers[cid]
             for i in range(max(2, self.cfg.days // 30)):
                 s = self.cfg.start + timedelta(days=rng.randint(-10, max(0, self.cfg.days - win)))
-                chosen = rng.sample(cust.assortment, rng.randint(3, 6))
+                chosen = take(cid, "C310", s, s + timedelta(days=win - 1), rng.randint(3, 6))
+                if not chosen:
+                    continue
                 self.events.append(Event(f"DEAL-{cid}-C310-{s.isoformat()}-{i}", "C310", s,
                                          s - timedelta(days=10), s + timedelta(days=win - 1), [cid], chosen,
                                          {x: rand_money(rng, 0.50, 2.00) for x in chosen}))
             if m.partners[cust.partner_id].doc_type == "875":
                 for i in range(max(1, self.cfg.days // 45)):
                     s = self.cfg.start + timedelta(days=rng.randint(0, max(0, self.cfg.days - 7)))
-                    chosen = rng.sample(cust.assortment, rng.randint(2, 4))
+                    chosen = take(cid, "A260", s, s + timedelta(days=6), rng.randint(2, 4))
+                    if not chosen:
+                        continue
                     self.events.append(Event(f"DEAL-{cid}-A260-{s.isoformat()}-{i}", "A260", s,
                                              s - timedelta(days=10), s + timedelta(days=6), [cid], chosen,
                                              {x: rand_money(rng, 0.25, 0.75) for x in chosen}))

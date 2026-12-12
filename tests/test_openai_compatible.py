@@ -35,7 +35,8 @@ def test_openai_is_the_default_and_uses_reasoning_model_settings(monkeypatch):
     assert cfg.provider == "openai" and {a.model for a in cfg.agents.values()} == {"gpt-6.1-terra"}
     monkeypatch.setenv("OPENAI_API_KEY", "test-key")
     p = make_provider(cfg)
-    assert p.token_param == "max_completion_tokens" and not p.send_temperature and p.min_output_tokens == 8000
+    assert p.token_param == "max_completion_tokens" and not p.send_temperature and p.min_output_tokens == 4000
+    assert p.reasoning_effort == "none"
 
 
 def test_reasoning_settings_reach_the_request():
@@ -53,9 +54,11 @@ def test_reasoning_settings_reach_the_request():
     p = object.__new__(OpenAICompatibleProvider)
     p.name, p._client = "openai", NS(chat=c)
     p.token_param, p.send_temperature, p.min_output_tokens = "max_completion_tokens", False, 8000
+    p.reasoning_effort = "none"
     p.complete(model="gpt-6.1-terra", system="s", messages=[{"role": "user", "content": "x"}], tools=[],
                max_tokens=2000, temperature=0.0)
     assert sent["max_completion_tokens"] == 8000 and "temperature" not in sent and "max_tokens" not in sent
+    assert sent["reasoning_effort"] == "none"
 
 
 def test_groq_config_uses_one_model_and_needs_a_key(monkeypatch):

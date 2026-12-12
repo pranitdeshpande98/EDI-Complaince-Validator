@@ -119,13 +119,15 @@ class OpenAICompatibleProvider:
     """Any OpenAI-compatible endpoint: Groq, OpenRouter, Together, a local Ollama, OpenAI itself."""
 
     def __init__(self, name: str, base_url: str, api_key_env: str, timeout: float = 120.0,
-                 token_param: str = "max_tokens", send_temperature: bool = True, min_output_tokens: int = 0):
+                 token_param: str = "max_tokens", send_temperature: bool = True, min_output_tokens: int = 0,
+                 reasoning_effort: str | None = None):
         from openai import OpenAI
         key = os.environ.get(api_key_env)
         if not key:
             raise LLMUnavailable(f"{api_key_env} is not set (see .env.example)")
         self.name = name
         self.token_param, self.send_temperature, self.min_output_tokens = token_param, send_temperature, min_output_tokens
+        self.reasoning_effort = reasoning_effort
         self._client = OpenAI(base_url=base_url, api_key=key, timeout=timeout, max_retries=3)
 
     def complete(self, *, model, system, messages, tools, max_tokens, temperature) -> LLMResponse:
@@ -133,6 +135,8 @@ class OpenAICompatibleProvider:
         kwargs = {self.token_param: max(max_tokens, self.min_output_tokens)}
         if self.send_temperature:              # reasoning models accept only the default temperature
             kwargs["temperature"] = temperature
+        if getattr(self, "reasoning_effort", None):
+            kwargs["reasoning_effort"] = self.reasoning_effort
         r = self._client.chat.completions.create(
             model=model, messages=to_openai_messages(system, messages), tools=to_openai_tools(tools) or None,
             **kwargs)
@@ -209,7 +213,8 @@ def make_provider(cfg: LLMConfig) -> LLMProvider:
     return OpenAICompatibleProvider(cfg.provider, spec["base_url"], spec["api_key_env"],
                                     token_param=spec.get("token_param", "max_tokens"),
                                     send_temperature=spec.get("send_temperature", True),
-                                    min_output_tokens=spec.get("min_output_tokens", 0))
+                                    min_output_tokens=spec.get("min_output_tokens", 0),
+                                    reasoning_effort=spec.get("reasoning_effort"))
 
 
 def load_prompt(agent: str, version: str = "v1") -> tuple[str, str]:

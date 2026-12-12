@@ -8,6 +8,7 @@ import re
 from typing import Protocol
 
 DIM = 384
+os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")   # harmless Windows cache warning
 
 
 class Embedder(Protocol):

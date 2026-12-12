@@ -10,7 +10,8 @@ providers:
     model: gpt-6.1-terra                         # $1 / $5; stronger: gpt-6.2-sol ($2 / $10); cheaper: gpt-6-luna
     token_param: max_completion_tokens           # newer OpenAI models use this instead of max_tokens
     send_temperature: false                      # reasoning models only accept the default temperature
-    min_output_tokens: 8000                      # leave room for reasoning tokens
+    reasoning_effort: none                       # Chat Completions allows function tools only with reasoning off
+    min_output_tokens: 4000
   anthropic: {}                                  # per-agent models below
   groq:                                          # OpenAI-compatible endpoint; one model for all agents
     base_url: https://api.groq.com/openai/v1

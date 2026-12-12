@@ -104,3 +104,15 @@ def test_full_case_runs_through_the_openai_wire_format(dataset):
     _, _, out = start(Deps(case, h.index, h.pipe.store, p, cfg, uuid.uuid4()))
     assert out["status"] == "READY_FOR_REVIEW"
     assert out["runs"][0]["model"] == "openai/gpt-oss-120b" and out["runs"][0]["cost_usd"] > 0
+
+
+def test_dotenv_is_read_without_overriding(tmp_path, monkeypatch):
+    import os
+
+    from edi_price.llm.provider import load_dotenv
+    (tmp_path / ".env").write_text('OPENAI_API_KEY="sk-from-file"\nLLM_PROVIDER=openai   # comment\nEMPTY=\n')
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("LLM_PROVIDER", "groq")
+    load_dotenv(tmp_path / ".env")
+    assert os.environ["OPENAI_API_KEY"] == "sk-from-file" and os.environ["LLM_PROVIDER"] == "groq"
+    assert "EMPTY" not in os.environ

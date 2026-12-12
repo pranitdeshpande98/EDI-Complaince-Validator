@@ -14,6 +14,21 @@ import yaml
 REPO = Path(__file__).resolve().parents[3]
 
 
+def load_dotenv(path: Path | None = None) -> None:
+    """Read KEY=VALUE lines from .env into the environment (existing variables win). Works on every OS."""
+    for p in [path] if path else [Path.cwd() / ".env", REPO / ".env"]:
+        if p and p.is_file():
+            for line in p.read_text(encoding="utf-8-sig").splitlines():
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                v = v.split(" #", 1)[0].strip().strip('"').strip("'")
+                if k.strip() and v:
+                    os.environ.setdefault(k.strip(), v)
+            return
+
+
 @dataclass
 class ToolCall:
     id: str

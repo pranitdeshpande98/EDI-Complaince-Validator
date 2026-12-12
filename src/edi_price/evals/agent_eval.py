@@ -197,6 +197,9 @@ def _write(report: dict, data_dir: Path, name: str) -> Path:
 
 def main_agents() -> None:
     import argparse
+
+    from edi_price.llm.provider import load_dotenv
+    load_dotenv()
     ap = argparse.ArgumentParser(description="Run the agent eval")
     ap.add_argument("--data", type=Path, default=Path("data"))
     ap.add_argument("--split", default="dev", choices=["dev", "test"])

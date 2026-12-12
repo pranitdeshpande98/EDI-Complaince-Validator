@@ -82,6 +82,15 @@ make test                     # unit + generator + Phase 1 gate tests
 DATABASE_URL=... make test-db # RLS / role / audit tests against Postgres
 ```
 
+**Windows (PowerShell, no `make`):** the CLI reads `.env` itself.
+
+```powershell
+uv sync
+uv run synthgen --out data --seed 42
+uv run edi-price-eval-agents --data data --split dev --provider openai --limit 10
+uv run pytest -q
+```
+
 ## Synthetic dataset (`make generate`, seed 42)
 
 | Item | Volume |

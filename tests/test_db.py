@@ -123,5 +123,6 @@ def test_pg_evidence_search_is_scoped_by_rls(conn, dataset, database_url):
     cid = sorted({d.customer_id for d in docs if d.customer_id})[0]
     hits = store.search(cid, "deal letter allowance freight agreement", date(2026, 12, 1), k=10)
     assert hits and all(owner[h.ref.doc_id] in (None, cid) for h in hits)
-    with pytest.raises(Exception):
+    from edi_price.evidence.index import ScopeError
+    with pytest.raises(ScopeError):
         store.search("", "tariff", date(2026, 12, 1))

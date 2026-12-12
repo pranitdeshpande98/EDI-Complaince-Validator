@@ -1,0 +1,57 @@
+# Partner config (fictional trading partner). Segment/element positions follow this repo's
+# synthetic convention; real positions come from each partner's implementation guide.
+partner_id: gulfcoast
+name: Gulf Coast Markets
+version: 1
+doc_type: '875'
+x12_version: 004010UCS
+isa_sender:
+  qualifier: 08
+  id: '6111000301'
+gs_id: '6111000301'
+sold_to:
+- customer_id: '100301'
+  name: Gulf Coast Markets - Houston
+- customer_id: '100302'
+  name: Gulf Coast Markets - Coastal
+header:
+  po_number: G50.03
+  po_date: G50.02
+lines:
+  segment: G68
+  qty: G68.01
+  uom: G68.02
+  unit_price: G68.03
+  product_qualifier: G68.04
+  product_id: G68.05
+  product_id_type: UK
+uom_map:
+  CS: CS
+  CA: CS
+  EA: EA
+price_basis: per_case
+allowances:
+  segment: G72
+  code: G72.01
+  rate: G72.03
+  uom: G72.04
+  code_map:
+    TPR: C310
+    AD: A260
+    FA: D240
+    PU: F340
+pickup_indicator:
+  segment: FOB
+  element: FOB.01
+  values:
+  - CC
+ack_855:
+  supported: false
+  accepts_price_change_status: false
+thresholds:
+  rounding: '0.01'
+  review_amount_usd: '1000'
+  min_confidence: 0.75
+  partner_file_timeout_hours: 4
+quirks:
+- Sends CS or CA interchangeably for cases

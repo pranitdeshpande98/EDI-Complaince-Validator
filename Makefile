@@ -1,0 +1,37 @@
+.PHONY: setup up up-llm down migrate generate generate-small test test-db lint fmt clean-data
+
+setup:
+	uv sync
+
+up:
+	docker compose up -d
+
+up-llm:
+	docker compose --profile llm up -d
+
+down:
+	docker compose down
+
+migrate:
+	uv run alembic upgrade head
+
+generate:
+	uv run synthgen --out data --seed 42
+
+generate-small:
+	uv run synthgen --out data --seed 42 --days 14 --pos-per-day 40
+
+test:
+	uv run pytest -q
+
+test-db:
+	uv run pytest -q -m db
+
+lint:
+	uv run ruff check .
+
+fmt:
+	uv run ruff format . && uv run ruff check --fix .
+
+clean-data:
+	rm -rf data/inbox/edi/* data/inbox/sap_exports/* data/inbox/price_sheets/* data/documents/* data/labels data/eval data/master

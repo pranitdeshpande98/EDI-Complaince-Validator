@@ -1,0 +1,38 @@
+# Pricing conditions as maintained in the Sales price sheet and SAP.
+# Amounts are per price UOM, always positive; `sign` applies them in the net price.
+condition_types:
+  - code: ZOKG
+    description: Actual price
+    category: BASE
+    sign: 1
+  - code: ZOKF
+    description: Freight
+    category: FREIGHT
+    sign: 1
+    keyed_by_ship_to: true
+    excluded_on_pickup: true        # customer pick-up: no freight charge
+  - code: ZOKT
+    description: Tariff
+    category: TARIFF
+    sign: 1
+  - code: F340
+    description: Customer pick-up / backhaul allowance
+    category: ALLOWANCE
+    sign: -1
+    default_settlement: OFF_INVOICE
+    requires_pickup: true
+  - code: C310
+    description: Temporary price reduction (TPR) / promotional discount
+    category: ALLOWANCE
+    sign: -1
+    default_settlement: OFF_INVOICE
+  - code: A260
+    description: Advertising / display allowance
+    category: ALLOWANCE
+    sign: -1
+    default_settlement: OFF_INVOICE    # confirm with Sales whether any customer is bill-back
+  - code: D240
+    description: Freight allowance
+    category: ALLOWANCE
+    sign: -1
+    default_settlement: OFF_INVOICE

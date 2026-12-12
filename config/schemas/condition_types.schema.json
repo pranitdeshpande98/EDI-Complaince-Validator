@@ -1,0 +1,89 @@
+{
+  "$defs": {
+    "ConditionType": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "category": {
+          "enum": [
+            "BASE",
+            "FREIGHT",
+            "TARIFF",
+            "ALLOWANCE"
+          ],
+          "title": "Category",
+          "type": "string"
+        },
+        "sign": {
+          "enum": [
+            -1,
+            1
+          ],
+          "title": "Sign",
+          "type": "integer"
+        },
+        "keyed_by_ship_to": {
+          "default": false,
+          "title": "Keyed By Ship To",
+          "type": "boolean"
+        },
+        "default_settlement": {
+          "anyOf": [
+            {
+              "enum": [
+                "OFF_INVOICE",
+                "BILL_BACK"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Default Settlement"
+        },
+        "requires_pickup": {
+          "default": false,
+          "title": "Requires Pickup",
+          "type": "boolean"
+        },
+        "excluded_on_pickup": {
+          "default": false,
+          "title": "Excluded On Pickup",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "code",
+        "description",
+        "category",
+        "sign"
+      ],
+      "title": "ConditionType",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "condition_types": {
+      "items": {
+        "$ref": "#/$defs/ConditionType"
+      },
+      "title": "Condition Types",
+      "type": "array"
+    }
+  },
+  "required": [
+    "condition_types"
+  ],
+  "title": "ConditionTypes",
+  "type": "object"
+}

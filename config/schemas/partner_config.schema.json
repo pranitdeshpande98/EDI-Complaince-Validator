@@ -1,0 +1,406 @@
+{
+  "$defs": {
+    "Ack855": {
+      "additionalProperties": false,
+      "properties": {
+        "supported": {
+          "default": false,
+          "title": "Supported",
+          "type": "boolean"
+        },
+        "accepts_price_change_status": {
+          "default": false,
+          "title": "Accepts Price Change Status",
+          "type": "boolean"
+        }
+      },
+      "title": "Ack855",
+      "type": "object"
+    },
+    "AllowanceMap": {
+      "additionalProperties": false,
+      "properties": {
+        "segment": {
+          "enum": [
+            "SAC",
+            "G72"
+          ],
+          "title": "Segment",
+          "type": "string"
+        },
+        "location": {
+          "default": "line",
+          "enum": [
+            "line",
+            "header"
+          ],
+          "title": "Location",
+          "type": "string"
+        },
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "rate": {
+          "title": "Rate",
+          "type": "string"
+        },
+        "uom": {
+          "title": "Uom",
+          "type": "string"
+        },
+        "amount_type": {
+          "default": "RATE_PER_UOM",
+          "enum": [
+            "RATE_PER_UOM",
+            "TOTAL"
+          ],
+          "title": "Amount Type",
+          "type": "string"
+        },
+        "code_map": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Code Map",
+          "type": "object"
+        }
+      },
+      "required": [
+        "segment",
+        "code",
+        "rate",
+        "uom",
+        "code_map"
+      ],
+      "title": "AllowanceMap",
+      "type": "object"
+    },
+    "HeaderMap": {
+      "additionalProperties": false,
+      "properties": {
+        "po_number": {
+          "title": "Po Number",
+          "type": "string"
+        },
+        "po_date": {
+          "title": "Po Date",
+          "type": "string"
+        },
+        "ship_to_qualifier": {
+          "default": "ST",
+          "title": "Ship To Qualifier",
+          "type": "string"
+        },
+        "bill_to_qualifier": {
+          "default": "BT",
+          "title": "Bill To Qualifier",
+          "type": "string"
+        },
+        "duns_qualifier": {
+          "default": "1",
+          "title": "Duns Qualifier",
+          "type": "string"
+        }
+      },
+      "required": [
+        "po_number",
+        "po_date"
+      ],
+      "title": "HeaderMap",
+      "type": "object"
+    },
+    "IsaSender": {
+      "additionalProperties": false,
+      "properties": {
+        "qualifier": {
+          "pattern": "^\\d{2}$|^ZZ$",
+          "title": "Qualifier",
+          "type": "string"
+        },
+        "id": {
+          "maxLength": 15,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "qualifier",
+        "id"
+      ],
+      "title": "IsaSender",
+      "type": "object"
+    },
+    "LineMap": {
+      "additionalProperties": false,
+      "properties": {
+        "segment": {
+          "enum": [
+            "PO1",
+            "G68"
+          ],
+          "title": "Segment",
+          "type": "string"
+        },
+        "qty": {
+          "title": "Qty",
+          "type": "string"
+        },
+        "uom": {
+          "title": "Uom",
+          "type": "string"
+        },
+        "unit_price": {
+          "title": "Unit Price",
+          "type": "string"
+        },
+        "product_qualifier": {
+          "title": "Product Qualifier",
+          "type": "string"
+        },
+        "product_id": {
+          "title": "Product Id",
+          "type": "string"
+        },
+        "product_id_type": {
+          "enum": [
+            "UK",
+            "IN",
+            "VN"
+          ],
+          "title": "Product Id Type",
+          "type": "string"
+        },
+        "price_basis": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Price Basis"
+        }
+      },
+      "required": [
+        "segment",
+        "qty",
+        "uom",
+        "unit_price",
+        "product_qualifier",
+        "product_id",
+        "product_id_type"
+      ],
+      "title": "LineMap",
+      "type": "object"
+    },
+    "PickupIndicator": {
+      "additionalProperties": false,
+      "properties": {
+        "segment": {
+          "title": "Segment",
+          "type": "string"
+        },
+        "element": {
+          "title": "Element",
+          "type": "string"
+        },
+        "values": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Values",
+          "type": "array"
+        }
+      },
+      "required": [
+        "segment",
+        "element",
+        "values"
+      ],
+      "title": "PickupIndicator",
+      "type": "object"
+    },
+    "SoldTo": {
+      "additionalProperties": false,
+      "properties": {
+        "customer_id": {
+          "pattern": "^\\d{6}$",
+          "title": "Customer Id",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "customer_id",
+        "name"
+      ],
+      "title": "SoldTo",
+      "type": "object"
+    },
+    "Thresholds": {
+      "additionalProperties": false,
+      "properties": {
+        "rounding": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": "0.01",
+          "title": "Rounding"
+        },
+        "review_amount_usd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "default": "1000",
+          "title": "Review Amount Usd"
+        },
+        "min_confidence": {
+          "default": 0.75,
+          "maximum": 1,
+          "minimum": 0,
+          "title": "Min Confidence",
+          "type": "number"
+        },
+        "partner_file_timeout_hours": {
+          "default": 4,
+          "maximum": 72,
+          "minimum": 1,
+          "title": "Partner File Timeout Hours",
+          "type": "integer"
+        }
+      },
+      "title": "Thresholds",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "partner_id": {
+      "pattern": "^[a-z][a-z0-9_]{2,30}$",
+      "title": "Partner Id",
+      "type": "string"
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "version": {
+      "minimum": 1,
+      "title": "Version",
+      "type": "integer"
+    },
+    "doc_type": {
+      "enum": [
+        "850",
+        "875"
+      ],
+      "title": "Doc Type",
+      "type": "string"
+    },
+    "x12_version": {
+      "title": "X12 Version",
+      "type": "string"
+    },
+    "isa_sender": {
+      "$ref": "#/$defs/IsaSender"
+    },
+    "gs_id": {
+      "title": "Gs Id",
+      "type": "string"
+    },
+    "sold_to": {
+      "items": {
+        "$ref": "#/$defs/SoldTo"
+      },
+      "minItems": 1,
+      "title": "Sold To",
+      "type": "array"
+    },
+    "header": {
+      "$ref": "#/$defs/HeaderMap"
+    },
+    "lines": {
+      "$ref": "#/$defs/LineMap"
+    },
+    "uom_map": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Uom Map",
+      "type": "object"
+    },
+    "price_basis": {
+      "default": "per_case",
+      "enum": [
+        "per_case",
+        "per_each"
+      ],
+      "title": "Price Basis",
+      "type": "string"
+    },
+    "allowances": {
+      "$ref": "#/$defs/AllowanceMap"
+    },
+    "pickup_indicator": {
+      "$ref": "#/$defs/PickupIndicator"
+    },
+    "ack_855": {
+      "$ref": "#/$defs/Ack855",
+      "default": {
+        "supported": false,
+        "accepts_price_change_status": false
+      }
+    },
+    "thresholds": {
+      "$ref": "#/$defs/Thresholds",
+      "default": {
+        "rounding": "0.01",
+        "review_amount_usd": "1000",
+        "min_confidence": 0.75,
+        "partner_file_timeout_hours": 4
+      }
+    },
+    "quirks": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Quirks",
+      "type": "array"
+    }
+  },
+  "required": [
+    "partner_id",
+    "name",
+    "version",
+    "doc_type",
+    "x12_version",
+    "isa_sender",
+    "gs_id",
+    "sold_to",
+    "header",
+    "lines",
+    "uom_map",
+    "allowances",
+    "pickup_indicator"
+  ],
+  "title": "PartnerConfig",
+  "type": "object"
+}

@@ -1,0 +1,23 @@
+# Decisions log
+
+Newest first. Each entry: decision, reason.
+
+| Date | Decision | Reason |
+| --- | --- | --- |
+| 2026-12-12 | Synthetic exports are written as **daily snapshots** (blocked orders 23:30, billing-ready 23:45) | Keeps the dataset small; the live system uses the same columns every 15–30 min / hourly at :45 |
+| 2026-12-12 | `customer_expected_price` added to the blocked-orders export | The ABAP check compares the IDoc price (after the Cleo map) with SAP's net; needed to detect mapping errors |
+| 2026-12-12 | One case per customer + PO + PO version, moving through stages EARLY_WARNING → BLOCKED_ORDER → BILLING_CHECK; billing issue on a closed case opens a linked follow-up | One item per PO for the reviewer; history carries forward; closed decisions stay intact for audit |
+| 2026-12-12 | EDI vs Excel disagree but SAP did not block → Sales, EDI/IT notified; no SAP export within 4 h → escalate | Contradiction likely means an upload or mapping issue |
+| 2026-12-12 | Deduction risk: rule-based score drives flags; ML score shown alongside as a pipeline | The ML model trains on generated outcomes, so its accuracy is not real-world evidence |
+| 2026-12-12 | Explanation quality: judge rubric 1–5 (clear, correct, actionable), target average ≥ 4 | Category accuracy alone does not measure usefulness |
+| 2026-12-12 | Targets: ≤ $0.05 per case, ≤ 60 s p95 from file arrival to Ready for review | Keeps cost and latency visible |
+| 2026-12-12 | The reviewer decides whether to act (e.g. contact the customer); agents only recommend | Final call rests on the reviewer's experience |
+| 2026-12-12 | Four LLM agents (root-cause, sheet review, comms, judge) in a LangGraph workflow; routing, matching, math and ML are code | Least privilege per agent; fewer LLM calls; independent judge |
+| 2026-12-12 | Agents communicate only through validated shared state, never peer to peer | Predictable order; no agent can instruct another |
+| 2026-12-12 | Postgres as the job queue (`FOR UPDATE SKIP LOCKED`), no Kafka | ~100–200 POs a day |
+| 2026-12-12 | Price lookup by bill-to + ship-to + material, blank ship-to = all ship-tos; customer identified via N1 DUNS → EDPAR | Prices differ by customer and location |
+| 2026-12-12 | Raw 850/875 files are read directly | The Cleo map drops allowance and UOM details |
+| 2026-12-12 | A3 (Excel vs SAP condition reconciliation) dropped | The Excel holds every condition SAP stores |
+| 2026-12-12 | Conditions ZOKG, ZOKF (by ship-to), ZOKT; allowances F340, C310, A260, D240; amounts per UOM; off-invoice by default, configurable per customer | Mirrors how prices are maintained |
+| 2026-12-12 | No AI component connects to SAP or Cleo | Constraint from IT |
+| 2026-12-12 | Out of scope: 997/999, 832, 856, transfers, GS1-128 labels, Cleo error triage | Focus on price compliance |

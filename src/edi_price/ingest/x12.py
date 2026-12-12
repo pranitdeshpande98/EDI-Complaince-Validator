@@ -1,0 +1,204 @@
+"""Config-driven X12 850 / 875 parser with envelope validation.
+
+Deterministic code: no LLM. Separators are read from the ISA segment; segment/element positions for
+header, lines and allowances come from the partner config.
+"""
+from __future__ import annotations
+
+from datetime import date, datetime
+from decimal import Decimal, InvalidOperation
+
+from pydantic import BaseModel, Field
+
+from edi_price.config.models import PartnerConfig
+
+ISA_LENGTH = 106          # including the segment terminator
+
+
+class X12Error(ValueError):
+    """Envelope or structure problem: the file is quarantined, never guessed at."""
+
+    def __init__(self, code: str, detail: str):
+        super().__init__(f"{code}: {detail}")
+        self.code, self.detail = code, detail
+
+
+class ParsedAllowance(BaseModel):
+    partner_code: str
+    condition_code: str | None          # mapped via partner config; None = unknown code
+    rate: Decimal                       # per `uom`
+    uom: str | None
+
+
+class ParsedLine(BaseModel):
+    line_no: int
+    qty: Decimal
+    uom_raw: str
+    sap_uom: str | None                 # via partner uom_map; None = unknown UOM
+    unit_price: Decimal
+    price_basis: str | None = None
+    product_qualifier: str
+    product_id: str
+    allowances: list[ParsedAllowance] = Field(default_factory=list)
+
+
+class ParsedPO(BaseModel):
+    partner_id: str
+    partner_config_version: int
+    doc_type: str
+    po_number: str
+    po_date: date
+    is_revision: bool
+    bill_to_duns: str | None
+    ship_to_duns: str | None
+    pickup: bool
+    requested_ship_date: date | None
+    interchange_at: datetime
+    isa_control: str
+    gs_control: str
+    st_control: str
+    lines: list[ParsedLine]
+    warnings: list[str] = Field(default_factory=list)
+
+
+def _isa_end(text: str) -> int:
+    """Index of the segment terminator after ISA16 (ISA has 16 elements, ISA16 is one character)."""
+    if not text.startswith("ISA") or len(text) < 20:
+        raise X12Error("NOT_X12", "file does not start with an ISA segment")
+    elem, pos = text[3], 3                 # pos = separator before ISA01
+    for _ in range(15):                    # advance to the separator before ISA16
+        pos = text.find(elem, pos + 1)
+        if pos < 0:
+            raise X12Error("NOT_X12", "ISA segment is incomplete")
+    return pos + 2
+
+
+def _split(text: str) -> tuple[list[list[str]], str]:
+    end = _isa_end(text)
+    elem, term = text[3], text[end]
+    segs = [s.strip("\r\n ").split(elem) for s in text.split(term)]
+    return [s for s in segs if s and s[0]], elem
+
+
+def _ref(seg: list[str], ref: str) -> str | None:
+    idx = int(ref.split(".")[1])
+    return seg[idx] if idx < len(seg) and seg[idx] != "" else None
+
+
+def _dec(value: str | None, what: str) -> Decimal:
+    try:
+        return Decimal(value or "")
+    except InvalidOperation as e:
+        raise X12Error("BAD_NUMBER", f"{what}={value!r}") from e
+
+
+def _date(value: str | None) -> date | None:
+    if not value:
+        return None
+    if len(value) == 8:
+        return date(int(value[:4]), int(value[4:6]), int(value[6:]))
+    if len(value) == 6:
+        return date(2000 + int(value[:2]), int(value[2:4]), int(value[4:]))
+    raise X12Error("BAD_DATE", value)
+
+
+def validate_envelope(segs: list[list[str]]) -> None:
+    ids = [s[0] for s in segs]
+    if ids[:2] != ["ISA", "GS"] or ids[-2:] != ["GE", "IEA"]:
+        raise X12Error("ENVELOPE", "expected ISA, GS ... GE, IEA")
+    if ids.count("ST") != 1 or ids.count("SE") != 1:
+        raise X12Error("ENVELOPE", "exactly one transaction set per interchange is supported")
+    st, se = ids.index("ST"), ids.index("SE")
+    if int(segs[se][1]) != se - st + 1:
+        raise X12Error("SE_COUNT", f"SE01={segs[se][1]} but {se - st + 1} segments")
+    if segs[se][2] != segs[st][2]:
+        raise X12Error("CONTROL", "SE02 does not match ST02")
+    if int(segs[-2][1]) != 1 or segs[-2][2] != segs[1][6]:
+        raise X12Error("CONTROL", "GE does not match GS")
+    if int(segs[-1][1]) != 1 or segs[-1][2] != segs[0][13]:
+        raise X12Error("CONTROL", "IEA does not match ISA")
+
+
+def sender_of(text: str) -> tuple[str, str]:
+    segs, _ = _split(text)
+    return segs[0][5].strip(), segs[0][6].strip()
+
+
+def find_partner(text: str, configs: dict[str, PartnerConfig]) -> PartnerConfig:
+    qual, sid = sender_of(text)
+    for cfg in configs.values():
+        if cfg.isa_sender.qualifier == qual and cfg.isa_sender.id == sid:
+            return cfg
+    raise X12Error("UNKNOWN_SENDER", f"{qual}/{sid}")
+
+
+def parse_x12(text: str, configs: dict[str, PartnerConfig]) -> ParsedPO:
+    if _isa_end(text) != ISA_LENGTH - 1:
+        raise X12Error("ISA_LENGTH", "ISA segment must be fixed width (106 characters)")
+    segs, _ = _split(text)
+    validate_envelope(segs)
+    cfg = find_partner(text, configs)
+    st = next(s for s in segs if s[0] == "ST")
+    if st[1] != cfg.doc_type:
+        raise X12Error("DOC_TYPE", f"partner {cfg.partner_id} sends {cfg.doc_type}, file is {st[1]}")
+
+    hdr_seg = cfg.header.po_number.split(".")[0]
+    hdr = next((s for s in segs if s[0] == hdr_seg), None)
+    if hdr is None:
+        raise X12Error("MISSING_SEGMENT", hdr_seg)
+    po_number = _ref(hdr, cfg.header.po_number)
+    po_date = _date(_ref(hdr, cfg.header.po_date))
+    if not po_number or not po_date:
+        raise X12Error("MISSING_ELEMENT", "PO number or date")
+    is_revision = (hdr_seg == "BEG" and hdr[1] == "05") or (hdr_seg == "G50" and hdr[1] == "R")
+
+    n1 = {s[1]: s for s in segs if s[0] == "N1"}
+
+    def duns(qualifier: str) -> str | None:
+        s = n1.get(qualifier)
+        return s[4] if s and len(s) > 4 and s[3] == cfg.header.duns_qualifier else None
+
+    pick = cfg.pickup_indicator
+    pickup = any(s[0] == pick.segment and _ref(s, pick.element) in pick.values for s in segs)
+    ship = next((_date(s[2]) for s in segs if (s[0] == "DTM" and s[1] == "010") or (s[0] == "G62" and s[1] == "10")),
+                None)
+
+    lm, am = cfg.lines, cfg.allowances
+    lines: list[ParsedLine] = []
+    warnings: list[str] = []
+    for s in segs:
+        if s[0] == lm.segment:
+            uom = _ref(s, lm.uom) or ""
+            sap_uom = cfg.uom_map.get(uom)
+            if sap_uom is None:
+                warnings.append(f"UNKNOWN_UOM:{uom}")
+            line_no = int(s[1]) if lm.segment == "PO1" else len(lines) + 1
+            lines.append(ParsedLine(
+                line_no=line_no, qty=_dec(_ref(s, lm.qty), "qty"), uom_raw=uom, sap_uom=sap_uom,
+                unit_price=_dec(_ref(s, lm.unit_price), "unit price"),
+                price_basis=_ref(s, lm.price_basis) if lm.price_basis else None,
+                product_qualifier=_ref(s, lm.product_qualifier) or "", product_id=_ref(s, lm.product_id) or ""))
+        elif s[0] == am.segment:
+            if not lines:
+                warnings.append("ALLOWANCE_BEFORE_FIRST_LINE")
+                continue
+            code = _ref(s, am.code) or ""
+            cond = am.code_map.get(code)
+            if cond is None:
+                warnings.append(f"UNKNOWN_ALLOWANCE_CODE:{code}")
+            lines[-1].allowances.append(ParsedAllowance(
+                partner_code=code, condition_code=cond, rate=_dec(_ref(s, am.rate), "allowance rate"),
+                uom=_ref(s, am.uom)))
+    if not lines:
+        raise X12Error("NO_LINES", "transaction has no line items")
+
+    isa = segs[0]
+    yymmdd, hhmm = isa[9], isa[10]
+    return ParsedPO(
+        partner_id=cfg.partner_id, partner_config_version=cfg.version, doc_type=cfg.doc_type,
+        po_number=po_number, po_date=po_date, is_revision=is_revision,
+        bill_to_duns=duns(cfg.header.bill_to_qualifier), ship_to_duns=duns(cfg.header.ship_to_qualifier),
+        pickup=pickup, requested_ship_date=ship,
+        interchange_at=datetime(2000 + int(yymmdd[:2]), int(yymmdd[2:4]), int(yymmdd[4:]),
+                                int(hhmm[:2]), int(hhmm[2:])),
+        isa_control=isa[13], gs_control=segs[1][6], st_control=st[2], lines=lines, warnings=warnings)

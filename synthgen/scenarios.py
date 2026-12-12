@@ -274,8 +274,13 @@ class ScenarioBuilder:
                 price, ln.subtype = alt, "WRONG_SHIP_TO_PRICE"
                 ln.evidence = [f"DOC-FREIGHT-{po.customer_id}"]
             else:
-                factor = Decimal(str(round(rng.choice([-1, 1]) * rng.uniform(0.03, 0.15), 3)))
-                price, ln.subtype = money(net * (1 + factor)), "WRONG_PRICE"
+                lookalikes = {net + v for v in c.values()} | {net - v for v in c.values()}
+                while True:
+                    factor = Decimal(str(round(rng.choice([-1, 1]) * rng.uniform(0.03, 0.15), 3)))
+                    price = money(net * (1 + factor))
+                    if all(abs(price - x) > CENT for x in lookalikes):
+                        break
+                ln.subtype = "WRONG_PRICE"
                 ln.evidence = [f"AGR-{po.customer_id}"]
         if "MISSING_TARIFF" in cats[1:]:
             if price - c["ZOKT"] == net:              # causes would cancel out: keep a single cause
@@ -335,9 +340,19 @@ class ScenarioBuilder:
                 lines = [Line(**{**ln.__dict__, "qty": max(1, ln.qty + rng.randint(-5, 10)),
                                  "categories": list(ln.categories), "evidence": list(ln.evidence),
                                  "allowances_sent": list(ln.allowances_sent)}) for ln in po.lines]
-                extra.append(PO(po.po_number, 2, po.customer_id, po.ship_to_id, po.pickup, po.po_date,
-                                po.received_at + timedelta(days=1), po.order_created_at + timedelta(days=1),
-                                po.requested_ship_date, lines, po.sales_order))
+                v2 = PO(po.po_number, 2, po.customer_id, po.ship_to_id, po.pickup, po.po_date,
+                        po.received_at + timedelta(days=1), po.order_created_at + timedelta(days=1),
+                        po.requested_ship_date, lines, po.sales_order)
+                for ln in lines:      # SAP re-prices the changed order with what it knows now
+                    if ln.truth is not None:
+                        ln.sap_seg = self.book.known(v2.customer_id, v2.ship_to_id, ln.material, v2.po_date,
+                                                     v2.order_created_at.date())
+                        ln.sap_net = net_and_waterfall(ln.sap_seg.conditions, v2.pickup)[0] if ln.sap_seg else None
+                    if ln.categories[:1] == ["PRICE_MAINTAINED_AFTER_ORDER"] and \
+                            v2.order_created_at.date() >= ln.truth.maintained_on:
+                        ln.categories, ln.subtype = ["CUSTOMER_ERROR"], "OLD_PRICE_ON_REVISION"
+                    self._sap_block(ln)
+                extra.append(v2)
         self.pos.extend(extra)
 
     # -------------------------------------------------------------- labels

@@ -22,6 +22,7 @@ dev = [
 
 [project.scripts]
 synthgen = "synthgen.cli:main"
+edi-price-eval-tools = "edi_price.evals.tools_eval:main"
 
 [build-system]
 requires = ["hatchling"]

@@ -16,8 +16,20 @@ or deal that proves the correct price, and asks a reviewer what to do.
 | Phase | Scope | Status |
 | --- | --- | --- |
 | 0 · Foundation | Repo, Docker Compose, schema + migrations, configs, synthetic data generator, labels, CI | ✅ |
-| 1 · Ingestion and tools | Parsers, matching, calculator, waterfall, hypothesis tester, early warning | next |
-| 2–6 | Agents, evidence RAG, human-in-the-loop, dashboard, memory, hardening | planned |
+| 1 · Ingestion and tools | Parsers, matching, calculator, waterfall, hypothesis tester, early warning | ✅ |
+| 2 · Root cause and evidence | Indexing, evidence search, root-cause and judge agents, human-in-the-loop | next |
+| 3–6 | Sheet review, billing check and comms, dashboard, memory, hardening | planned |
+
+### Phase 1 results (deterministic tools, full seed-42 dataset, `make eval-tools`)
+
+| Check | Result |
+| --- | --- |
+| POs traced to SAP customer, ship-to and material (27,784 POs) | 100% |
+| Escalations caught (unknown DUNS, unpriced material) | 100% |
+| Early warning: labeled raw-EDI mismatches flagged | 100%, 0 false flags |
+| Blocked SAP lines matched to their EDI (9,012) | 100% |
+| Root cause reproduced by a matching hypothesis | 100% for 8 of 9 causes, 99.9% for customer error |
+| Single-cause cases with exactly one explanation | 98–100% per cause |
 
 Design: [`docs/system-design.md`](docs/system-design.md) · Decisions: [`docs/decisions.md`](docs/decisions.md)
 
@@ -36,7 +48,8 @@ make setup                    # uv sync
 make up                       # Postgres+pgvector, Keycloak, Mailpit, Prometheus, Grafana
 make migrate                  # apply the schema
 make generate                 # ~6 months of synthetic data into data/ (about 15 s)
-make test                     # unit + generator tests
+make eval-tools               # score the Phase 1 tools against the labels
+make test                     # unit + generator + Phase 1 gate tests
 DATABASE_URL=... make test-db # RLS / role / audit tests against Postgres
 ```
 
@@ -49,7 +62,7 @@ DATABASE_URL=... make test-db # RLS / role / audit tests against Postgres
 | PO lines | ~153,000 |
 | Labeled mismatches | ~9,900 across 9 root causes, ~10% with two causes |
 | Escalations | ~100 (unknown ship-to DUNS, unpriced material) |
-| Price sheet versions | 14 Excel workbooks, 34 seeded errors |
+| Price sheet versions | 14 approved workbooks + 12 drafts with 34 seeded errors |
 | Documents | ~150 (agreements, deals, tariff notices, freight tables, partner guides, policy) |
 | SAP exports | blocked orders, billing-ready, master data (EDPAR, KNA1, KNVP, KNMT, MARA, MARM) |
 | Eval sets | dev 150, held-out test 100, clean 100 |
@@ -64,7 +77,12 @@ genuine customer error.
 config/            condition types, partner configs (YAML), generated JSON schemas
 db/schema.sql      10 schemas, RLS policies, least-privilege roles
 migrations/        Alembic
-src/edi_price/     application package (domain models, config, storage)
+src/edi_price/     application package
+  ingest/          X12 850/875 parser, SAP export and price-sheet readers, file registry
+  matching/        DUNS via EDPAR, items via KNMT/GTIN, EDI-to-SAP line matching
+  pricing/         price store, waterfall calculator, UOM conversion, hypothesis tester
+  pipeline/        early warning and blocked-line analysis
+  evals/           tool evaluation against labels
 synthgen/          synthetic data generator (never imported by the app)
 tests/             unit, generator and database security tests
 infra/             Keycloak realm, Prometheus, Grafana provisioning

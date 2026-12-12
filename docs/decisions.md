@@ -4,6 +4,10 @@ Newest first. Each entry: decision, reason.
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-12-12 | Price sheets come as **approved** workbooks (what SAP received) and **drafts** (what Sales submitted, reviewed by A1); the price store reads approved sheets only | Seeded draft errors must not corrupt expected prices |
+| 2026-12-12 | "Customer on the previous price" is attributed by what changed: only ZOKT → missing tariff; only a deal → expired/missing allowance; maintained after the order → price maintained after order; otherwise customer error | Makes single causes unambiguous (98–100%) |
+| 2026-12-12 | SAP rows of a revised PO are analysed against the newest PO version; SAP re-prices the revision with what it knows at that time | A revision supersedes the original |
+| 2026-12-12 | X12 envelope problems (ISA width, SE count, control numbers, unknown sender, wrong document type) quarantine the file; unknown UOMs and allowance codes are warnings | Never guess at broken input |
 | 2026-12-12 | Synthetic exports are written as **daily snapshots** (blocked orders 23:30, billing-ready 23:45) | Keeps the dataset small; the live system uses the same columns every 15–30 min / hourly at :45 |
 | 2026-12-12 | `customer_expected_price` added to the blocked-orders export | The ABAP check compares the IDoc price (after the Cleo map) with SAP's net; needed to detect mapping errors |
 | 2026-12-12 | One case per customer + PO + PO version, moving through stages EARLY_WARNING → BLOCKED_ORDER → BILLING_CHECK; billing issue on a closed case opens a linked follow-up | One item per PO for the reviewer; history carries forward; closed decisions stay intact for audit |

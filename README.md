@@ -17,8 +17,30 @@ or deal that proves the correct price, and asks a reviewer what to do.
 | --- | --- | --- |
 | 0 · Foundation | Repo, Docker Compose, schema + migrations, configs, synthetic data generator, labels, CI | ✅ |
 | 1 · Ingestion and tools | Parsers, matching, calculator, waterfall, hypothesis tester, early warning | ✅ |
-| 2 · Root cause and evidence | Indexing, evidence search, root-cause and judge agents, human-in-the-loop | next |
+| 2 · Root cause and evidence | Indexing, evidence search, root-cause and judge agents, human-in-the-loop | ✅ built · LLM eval needs `ANTHROPIC_API_KEY` |
 | 3–6 | Sheet review, billing check and comms, dashboard, memory, hardening | planned |
+
+### Phase 2 (agents)
+
+- **RAG:** documents are chunked, scanned for injected instructions and embedded locally (bge-small, 384 dims).
+  Retrieval = mandatory customer + PO-date filter → structured lookups (tariff notices, deals, price-change
+  letters by material and dates) → hybrid keyword + vector ranking. In-memory index for runs and tests,
+  Postgres + pgvector store enforced by row-level security.
+- **Agents:** root-cause and judge in a LangGraph workflow: analyze → judge (rule checks first, LLM review
+  only if they pass) → revise up to 2 times → ready for review, or pause for a person (interrupt + resume).
+- **Guardrails:** per-agent tool allowlist, customer bound from the case, citations limited to retrieved
+  chunks, numbers checked against tool output, cross-customer leakage scan, run limits.
+- **Evals:** `make eval-retrieval` (no model), `make eval-baseline` (tools-only scripted agent),
+  `make eval-dev` / `make eval-test` (Anthropic; reported numbers come from `test`).
+
+| Check (seed 7, 6 months) | Result |
+| --- | --- |
+| Retrieval recall@5 of the labeled evidence | 99.7%, 0 cross-customer hits |
+| Tools-only baseline on dev: category accuracy / numbers / citations | 100% / 100% / 99% |
+
+The tools-only baseline already scores 100% on the synthetic dev set: the generated cases are cleaner than
+real data. The LLM's value shows in explanation quality, ambiguous cases and messy inputs, so the next
+eval step is hand-written held-out cases and the adversarial set.
 
 ### Phase 1 results (deterministic tools, full seed-42 dataset, `make eval-tools`)
 
@@ -49,6 +71,9 @@ make up                       # Postgres+pgvector, Keycloak, Mailpit, Prometheus
 make migrate                  # apply the schema
 make generate                 # ~6 months of synthetic data into data/ (about 15 s)
 make eval-tools               # score the Phase 1 tools against the labels
+make eval-retrieval           # evidence retrieval recall, no model
+make eval-baseline            # whole agent workflow with the scripted tools-only baseline
+make eval-dev                 # agents on Anthropic (set ANTHROPIC_API_KEY in .env)
 make test                     # unit + generator + Phase 1 gate tests
 DATABASE_URL=... make test-db # RLS / role / audit tests against Postgres
 ```
@@ -82,6 +107,10 @@ src/edi_price/     application package
   matching/        DUNS via EDPAR, items via KNMT/GTIN, EDI-to-SAP line matching
   pricing/         price store, waterfall calculator, UOM conversion, hypothesis tester
   pipeline/        early warning and blocked-line analysis
+  evidence/        document loading, injection scan, chunking, embeddings, hybrid search, pgvector store
+  llm/             provider interface (Anthropic, scripted), model config, versioned prompts
+  agents/          context builder, runtime with tool allowlist, root-cause, judge, LangGraph workflow
+prompts/           versioned agent prompts
   evals/           tool evaluation against labels
 synthgen/          synthetic data generator (never imported by the app)
 tests/             unit, generator and database security tests

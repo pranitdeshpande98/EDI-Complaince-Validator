@@ -102,3 +102,26 @@ def test_active_memory_requires_approver(conn):
     with c.cursor() as cur, pytest.raises(psycopg.errors.CheckViolation):
         cur.execute("INSERT INTO memory.memory_items (customer_id,memory_type,content,status) "
                     "VALUES (%s,'SEMANTIC','x','ACTIVE')", (a,))
+
+
+def test_pg_evidence_search_is_scoped_by_rls(conn, dataset, database_url):
+    from datetime import date
+
+    from edi_price.config.models import load_partner_configs
+    from edi_price.evidence.documents import load_documents
+    from edi_price.evidence.embeddings import HashingEmbedder
+    from edi_price.evidence.pg_store import PgEvidenceStore
+    from edi_price.ingest.db_loader import load_master
+    from edi_price.ingest.sap_exports import MasterData
+
+    out, _ = dataset
+    load_master(database_url, load_partner_configs(REPO / "config" / "partners"), MasterData(out / "inbox" / "sap_exports"))
+    docs, _ = load_documents(out / "documents")
+    store = PgEvidenceStore(database_url, HashingEmbedder())
+    store.load(docs)
+    owner = {d.doc_id: d.customer_id for d in docs}
+    cid = sorted({d.customer_id for d in docs if d.customer_id})[0]
+    hits = store.search(cid, "deal letter allowance freight agreement", date(2026, 12, 1), k=10)
+    assert hits and all(owner[h.ref.doc_id] in (None, cid) for h in hits)
+    with pytest.raises(Exception):
+        store.search("", "tariff", date(2026, 12, 1))

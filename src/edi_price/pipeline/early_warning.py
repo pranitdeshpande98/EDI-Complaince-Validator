@@ -61,6 +61,7 @@ class Pipeline:
         self.quarantined: list[tuple[str, str]] = []
         self.pos: list[ResolvedPO] = []
         self.versions: dict[int, int] = {}       # id(ResolvedPO) -> version
+        self.by_key: dict[tuple, ResolvedPO] = {}  # (customer_id, po_number, version) -> PO
 
     # ---------------------------------------------------------------- ingest
     def ingest_edi(self) -> list[ResolvedPO]:
@@ -81,6 +82,7 @@ class Pipeline:
             k = (p.customer_id or p.parsed.bill_to_duns, p.parsed.po_number)
             seen[k] = seen.get(k, 0) + 1
             self.versions[id(p)] = seen[k]
+            self.by_key[(p.customer_id, p.parsed.po_number, seen[k])] = p
         return self.pos
 
     # --------------------------------------------------------- early warning

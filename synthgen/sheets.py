@@ -1,4 +1,8 @@
-"""Sales price sheet versions (Excel) with a few seeded errors for the price-sheet review agent."""
+"""Sales price sheet versions (Excel).
+
+Each version is written as the APPROVED workbook (what SAP received). From version 3 on, a DRAFT copy
+with three seeded errors is also written: that is what the price-sheet review agent (A1) inspects.
+"""
 from __future__ import annotations
 
 import random
@@ -29,18 +33,26 @@ def write_sheets(master: Master, book: PriceBook, out: Path, rng: random.Random)
             rows.append([s.customer_id, s.ship_to_id or "", s.material, master.materials[s.material].gtin, "CS",
                          "USD", *[float(s.conditions[c]) for c in CODES], s.valid_from, s.valid_to,
                          s.maintained_on, "SALES01", s.reason, f"AGR-{s.customer_id}"])
-        if v > 2:
+        name = f"price_sheet_v{v:02d}_{vdate:%Y%m%d}"
+        _save(rows, folder / f"{name}.xlsx")                      # approved: what was uploaded to SAP
+        if v > 2:                                                 # draft: what Sales submitted for review
+            draft = [list(r) for r in rows]
             for kind in rng.sample(SEEDED_ERRORS, 3):
-                labels.extend(_seed_error(kind, rows, v, rng, tariffed))
-        wb = Workbook()
-        ws = wb.active
-        ws.title = "Prices"
-        ws.append(HEADER)
-        for r in rows:
-            ws.append(r)
-        wb.properties.created = wb.properties.modified = FIXED_TS
-        wb.save(folder / f"price_sheet_v{v:02d}_{vdate:%Y%m%d}.xlsx")
+                for lb in _seed_error(kind, draft, v, rng, tariffed):
+                    labels.append({**lb, "file": f"{name}_draft.xlsx"})
+            _save(draft, folder / f"{name}_draft.xlsx")
     return labels
+
+
+def _save(rows: list[list], path: Path) -> None:
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Prices"
+    ws.append(HEADER)
+    for r in rows:
+        ws.append(r)
+    wb.properties.created = wb.properties.modified = FIXED_TS
+    wb.save(path)
 
 
 def _seed_error(kind: str, rows: list[list], version: int, rng: random.Random, tariffed: set[str]) -> list[dict]:

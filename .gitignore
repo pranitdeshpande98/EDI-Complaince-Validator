@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Generated data (reproducible from the seed: `make generate`)
+data/inbox/edi/*
+data/inbox/sap_exports/*
+data/inbox/price_sheets/*
+data/documents/*
+data/master/
+data/labels/
+data/eval/
+data/quarantine/
+!data/**/.gitkeep
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/

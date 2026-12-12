@@ -1,0 +1,58 @@
+# Partner config (fictional trading partner). Segment/element positions follow this repo's
+# synthetic convention; real positions come from each partner's implementation guide.
+partner_id: metrofs
+name: Metro Foodservice
+version: 1
+doc_type: '850'
+x12_version: '004010'
+isa_sender:
+  qualifier: ZZ
+  id: '6111000601'
+gs_id: '6111000601'
+sold_to:
+- customer_id: '100601'
+  name: Metro Foodservice - Dallas
+- customer_id: '100602'
+  name: Metro Foodservice - Austin
+header:
+  po_number: BEG.03
+  po_date: BEG.05
+lines:
+  segment: PO1
+  qty: PO1.02
+  uom: PO1.03
+  unit_price: PO1.04
+  price_basis: PO1.05
+  product_qualifier: PO1.06
+  product_id: PO1.07
+  product_id_type: IN
+uom_map:
+  CA: CS
+  CS: CS
+  EA: EA
+price_basis: per_case
+allowances:
+  segment: SAC
+  code: SAC.02
+  rate: SAC.08
+  uom: SAC.09
+  code_map:
+    F340: F340
+    C310: C310
+    A260: A260
+    D240: D240
+pickup_indicator:
+  segment: FOB
+  element: FOB.01
+  values:
+  - CC
+ack_855:
+  supported: true
+  accepts_price_change_status: true
+thresholds:
+  rounding: '0.01'
+  review_amount_usd: '1000'
+  min_confidence: 0.75
+  partner_file_timeout_hours: 4
+quirks:
+- Orders with its own buyer item numbers (IN)

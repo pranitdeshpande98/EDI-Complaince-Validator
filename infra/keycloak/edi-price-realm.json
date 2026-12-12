@@ -1,0 +1,22 @@
+{
+  "realm": "edi-price",
+  "enabled": true,
+  "roles": {
+    "realm": [
+      {"name": "SALES_REP"},
+      {"name": "PRICING_MGR"},
+      {"name": "AR_ANALYST"},
+      {"name": "EDI_IT"},
+      {"name": "ADMIN"}
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "edi-price-dashboard",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "redirectUris": ["http://localhost:3000/*"],
+      "webOrigins": ["http://localhost:3000"]
+    }
+  ]
+}

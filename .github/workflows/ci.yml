@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: edi
+          POSTGRES_PASSWORD: edi
+          POSTGRES_DB: edi
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U edi" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql+psycopg://edi:edi@localhost:5432/edi
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v3
+      - run: uv python install 3.13
+      - run: uv sync
+      - name: Lint
+        run: uv run ruff check .
+      - name: Config schemas up to date
+        run: uv run python -m edi_price.config.models && git diff --exit-code config/schemas
+      - name: Tests (unit, generator, database security)
+        run: uv run pytest -q

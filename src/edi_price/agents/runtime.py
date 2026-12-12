@@ -99,7 +99,7 @@ def run_agent(*, agent: str, provider: LLMProvider, settings: AgentSettings, llm
             if call.name == submit_name:
                 try:
                     final = parse(call.input)
-                except (ValidationError, ValueError) as e:
+                except (ValidationError, ValueError, ArithmeticError, KeyError, TypeError) as e:
                     reasks += 1
                     if reasks > 1:
                         rec.status = "INVALID_OUTPUT"

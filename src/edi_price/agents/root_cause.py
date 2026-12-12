@@ -1,9 +1,10 @@
 """Root-cause agent: explains a price mismatch from tool output and evidence, cites, recommends."""
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
 from edi_price.agents.context import CaseInput
 from edi_price.agents.runtime import RunRecord, Tool, dumps, run_agent
@@ -25,7 +26,8 @@ SUBMIT_SCHEMA = {
         "recommended_action": {"type": "string", "enum": ["CONTACT_CUSTOMER", "FIX_PRICE_SHEET", "FIX_CLEO_MAP",
                                                           "RELEASE_AS_IS", "REPRICE_ORDER", "ESCALATE"]},
         "numbers_used": {"type": "object", "additionalProperties": {"type": "string"},
-                         "description": "every number in the explanation, label -> value as a string, e.g. {'ZOKT': '1.20'}"},
+                         "description": "every number in the explanation: label -> plain number as a string, "
+                                        "no $ or units, e.g. {'ZOKT': '1.20', 'expected_net': '23.90'}"},
         "evidence_chunk_ids": {"type": "array", "items": {"type": "string"}, "maxItems": 8},
         "no_evidence_reason": {"type": "string"},
         "confidence": {"type": "number", "minimum": 0, "maximum": 1},
@@ -37,6 +39,21 @@ SUBMIT_SCHEMA = {
     },
     "required": ["categories", "explanation", "recommended_action", "numbers_used", "confidence"],
 }
+
+
+NUMBER = re.compile(r"-?\d+(?:\.\d+)?")
+
+
+def parse_number(label: str, value) -> Decimal:
+    """Accept 1.2, "1.20", "$1.20", "1,234.50", "1.20 per CS"; reject anything without exactly one number."""
+    text = str(value).replace(",", "").replace("$", "").strip()
+    found = NUMBER.findall(text)
+    if len(found) != 1:
+        raise ValueError(f"numbers_used['{label}'] must be one plain number like '1.20', got {value!r}")
+    try:
+        return Decimal(found[0])
+    except InvalidOperation as e:
+        raise ValueError(f"numbers_used['{label}'] is not a number: {value!r}") from e
 
 
 class EvidenceTools:
@@ -120,7 +137,7 @@ def run_root_cause(case: CaseInput, case_line_id: uuid.UUID, ev: EvidenceTools, 
         return Diagnosis(
             case_line_id=case_line_id, categories=args["categories"], explanation=args["explanation"],
             recommended_action=args["recommended_action"],
-            numbers_used={k: Decimal(str(v)) for k, v in (args.get("numbers_used") or {}).items()},
+            numbers_used={k: parse_number(k, v) for k, v in (args.get("numbers_used") or {}).items()},
             evidence=refs, no_evidence_reason=args.get("no_evidence_reason"), confidence=args["confidence"],
             question=HumanQuestion(trigger=q["trigger"], text=q["text"], options=q.get("options", []),
                                    required_role="SALES_REP") if q else None)

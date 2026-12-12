@@ -83,8 +83,18 @@ def evaluate_agents(data_dir: Path, split: str = "dev", provider_name: str = "ba
             continue
         case = build_case_input(h.pipe, rpo, line)
         t = time.monotonic()
-        _, _, out = start(Deps(case, h.index, h.pipe.store, provider, cfg, uuid.uuid4()))
+        try:
+            _, _, out = start(Deps(case, h.index, h.pipe.store, provider, cfg, uuid.uuid4()))
+        except Exception as e:      # one bad case must not stop the eval: record it and go on
+            latency.append(time.monotonic() - t)
+            rows.append({"case_key": lb["case_key"], "label": lb["categories"], "pred": [], "should_escalate": False,
+                         "escalated": False, "status": "CRASHED", "error": f"{type(e).__name__}: {e}"[:300],
+                         "numbers_ok": False, "citation_ok": False, "action": None,
+                         "expected_action": lb["recommended_action"]})
+            print(f"  ! {lb['case_key']}: {type(e).__name__}: {str(e)[:120]}")
+            continue
         latency.append(time.monotonic() - t)
+        print(f"  {len(rows) + 1:>3}/{len(labels)} {lb['case_key']}: {out.get('status')}")
         q = pending_question(out)
         diag = Diagnosis.model_validate(out["diagnosis"]) if out.get("diagnosis") else None
         verdict = JudgeVerdict.model_validate(out["verdict"]) if out.get("verdict") else None

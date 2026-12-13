@@ -206,6 +206,7 @@ class LLMConfig:
 
 
 def make_provider(cfg: LLMConfig) -> LLMProvider:
+    load_dotenv()                    # every command that needs a hosted model gets the key from .env
     if cfg.provider == "anthropic":
         return AnthropicProvider()
     spec = cfg.providers.get(cfg.provider)

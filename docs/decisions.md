@@ -4,6 +4,10 @@ Newest first. Each entry: decision, reason.
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-12-12 | Allowance rates are stored as a positive amount off the price, whatever sign the partner sends | A real 875 sample sends `-4.8`; subtracting it raised the customer net |
+| 2026-12-12 | An order-level allowance (G72/SAC before the first line) escalates every line of the PO | Code cannot split a PO-level amount across lines; checking lines without it gives false results |
+| 2026-12-12 | Synthetic 875s follow UCS element positions (G68-05/06, G72-05/06/07) | Matches real implementation guides, so the same configs work on real files |
+| 2026-12-12 | Partners that send no price in the 875 (e.g. "PRICING NOT SENT") are checked only at the billing stage | Nothing to compare at order time |
 | 2026-12-12 | Lines with a UOM or allowance code unknown to the partner config escalate before any agent (`UNKNOWN_EDI_PATTERN`) | Found by hand-written case HW-003: such lines passed as clean |
 | 2026-12-12 | Hand-written cases are formulas over a real clean line, with a list of acceptable outcomes | Valid for any seed; some situations have more than one defensible answer |
 | 2026-12-12 | Sheet review: code finds candidates (rules + Isolation Forest); the agent explains them and may dismiss only anomalies, never HIGH findings | Facts stay with code; the model adds explanation and judgement |

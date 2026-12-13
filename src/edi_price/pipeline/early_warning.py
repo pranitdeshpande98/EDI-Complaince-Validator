@@ -113,7 +113,8 @@ class Pipeline:
                 out.append(LineResult(**base, flagged=True, escalate="UNKNOWN_ITEM"))
                 continue
             raw = next(ln for ln in rpo.parsed.lines if ln.line_no == res.line_no)
-            if raw.sap_uom is None or any(a.condition_code is None for a in raw.allowances):
+            header_allowance = any(w.startswith("HEADER_ALLOWANCE") for w in rpo.parsed.warnings)
+            if raw.sap_uom is None or header_allowance or any(a.condition_code is None for a in raw.allowances):
                 # a UOM or allowance code the partner config does not know: never guess, ask EDI/IT
                 out.append(LineResult(**base, flagged=True, escalate="UNKNOWN_EDI_PATTERN"))
                 continue

@@ -20,6 +20,7 @@ services:
     environment:
       KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD in .env}
+      KC_DEMO_PASSWORD: ${KC_DEMO_PASSWORD:?set KC_DEMO_PASSWORD in .env (demo users' password)}
     ports: ["8080:8080"]
     volumes: ["./infra/keycloak:/opt/keycloak/data/import:ro"]
 
@@ -31,12 +32,14 @@ services:
     image: prom/prometheus:latest
     volumes: ["./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro"]
     ports: ["9090:9090"]
+    extra_hosts: ["host.docker.internal:host-gateway"]   # reach the API on the host (Linux; Docker Desktop has it)
 
   grafana:
     image: grafana/grafana:latest
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set GRAFANA_ADMIN_PASSWORD in .env}
-    volumes: ["./infra/grafana/provisioning:/etc/grafana/provisioning:ro"]
+    volumes: ["./infra/grafana/provisioning:/etc/grafana/provisioning:ro",
+              "./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro"]
     ports: ["3001:3000"]
     depends_on: [prometheus]
 

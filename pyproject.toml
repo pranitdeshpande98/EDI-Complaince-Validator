@@ -17,10 +17,18 @@ dependencies = [
     "fastembed>=0.9.1",
     "openai>=3.68.0",
     "scikit-learn>=1.10.0",
+    "fastapi>=0.168.0",
+    "uvicorn[standard]>=0.56.0",
+    "pyjwt[crypto]>=2.15.1",
+    "prometheus-client>=0.26.0",
+    "langgraph-checkpoint-postgres>=3.3.0",
+    "psycopg-pool>=3.3.4",
 ]
 
 [dependency-groups]
 dev = [
+    "aiosmtpd>=1.4.6",
+    "httpx>=0.29.0",
     "pytest>=8.2",
     "ruff>=0.5",
 ]
@@ -33,6 +41,9 @@ edi-price-eval-retrieval = "edi_price.evals.agent_eval:main_retrieval"
 edi-price-eval-sheets = "edi_price.evals.sheet_eval:main"
 edi-price-eval-billing = "edi_price.evals.billing_eval:main"
 edi-price-eval-comms = "edi_price.evals.comms_eval:main"
+edi-price-api = "edi_price.api.app:main"
+edi-price-users = "edi_price.store.users:main"
+edi-price-load-cases = "edi_price.store.loader:main"
 edi-price-eval-handwritten = "edi_price.evals.handwritten:main"
 
 [build-system]
@@ -54,3 +65,6 @@ target-version = "py312"
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
 ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/edi_price/api/*.py" = ["B008"]   # FastAPI's Depends() in defaults is the framework's pattern

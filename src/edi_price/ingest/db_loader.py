@@ -39,4 +39,13 @@ def load_master(dsn: str, partners: dict[str, PartnerConfig], md: MasterData) ->
         for (c, item), m in md.knmt.items():
             cur.execute("INSERT INTO master.customer_materials VALUES (%s,%s,%s) ON CONFLICT DO NOTHING", (c, item, m))
         counts["materials"] = len(md.materials)
+        n = 0
+        for cid, contacts in md.contacts.items():
+            for c in contacts:
+                cur.execute("INSERT INTO master.customer_contacts (contact_id, customer_id, name, email, contact_role, "
+                            "is_approved) VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (contact_id) DO UPDATE SET "
+                            "is_approved = EXCLUDED.is_approved, name = EXCLUDED.name",
+                            (c.contact_id, cid, c.name, c.email, c.role, c.approved_for_price_email))
+                n += 1
+        counts["contacts"] = n
     return counts

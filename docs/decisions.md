@@ -4,6 +4,16 @@ Newest first. Each entry: decision, reason.
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-12-13 | A batch loader writes cases (with each line's agent input) to Postgres; the API never re-parses files | Parsing 28k files took 8 minutes on Windows; a pickle cache only halved it |
+| 2026-12-13 | Every DB operation runs as its component role via SET LOCAL ROLE with app.customer_ids; nested scopes are refused | Row-level security is the isolation boundary; a nested scope reset the customer list |
+| 2026-12-13 | v_comms_case filters by iam.allowed() explicitly | A view runs with its owner's rights; a superuser owner bypasses row-level security |
+| 2026-12-13 | Audit appends and checks are security-definer functions; no component role can read ops.audit_log | The log has no customer filter |
+| 2026-12-13 | Non-compliant sentences of the reviewer's note are removed before Comms sees them and shown as "left out" | The model never sees a credit offer it would have to ignore; the reviewer knows what was not sent |
+| 2026-12-13 | Approve-and-send is one click: the token is issued and spent server-side | Tokens never travel through the browser; the approval is still recorded per action |
+| 2026-12-13 | Over $10,000 the first approval waits as a pending hitl.approvals row with the approver's roles | Two people must approve; the same person twice is refused |
+| 2026-12-13 | Roles come from Keycloak tokens; customer assignment from iam.user_customers, claimable before first login | Keycloak is the source of truth for roles; admins assign customers by e-mail |
+| 2026-12-13 | Dev realm enables password login for the dashboard client | Scripts and tests get real tokens; the dashboard itself uses authorization code + PKCE |
+| 2026-12-13 | The API defaults to the free scripted agents (AGENT_PROVIDER=baseline) | A demo click never costs money unless a model is chosen |
 | 2026-12-13 | The approval screen will list what the comms agent left out of the reviewer's note | The model silently drops non-compliant requests (e.g. a credit offer); the reviewer must know |
 | 2026-12-13 | Billing check flags every over-billed line; the rule score only ranks them (HIGH at $250 expected deduction) | A score threshold would hide real money at risk |
 | 2026-12-13 | Customer deduction rates use only deductions dated before each billing run, smoothed toward 50% | No future data in a score |

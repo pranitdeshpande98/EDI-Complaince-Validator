@@ -1,0 +1,708 @@
+"""Dashboard API (FastAPI). Every request runs as app_api, limited by row-level security to the user's customers.
+
+The reviewer decides; the API records decisions and asks the action service to carry out approved ones.
+Nothing is sent, approved or remembered without a person's request and an approval token.
+
+    uv run edi-price-api            # http://localhost:8000/docs
+"""
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+import uuid
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
+from functools import cached_property
+from pathlib import Path
+from typing import Literal
+
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, Response
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
+from pydantic import BaseModel, Field
+
+from edi_price.actions.pg_store import PgActionStore
+from edi_price.actions.service import (
+    ROLE_LIMITS,
+    TWO_PERSON_USD,
+    ActionError,
+    ActionService,
+    default_mailer,
+    token_hash,
+)
+from edi_price.agents.comms import (
+    AgentFailed,
+    approved_case_from_view,
+    compliant_part,
+    policy_checks,
+    run_comms,
+)
+from edi_price.api.auth import User, current_claims, user_from_claims
+from edi_price.config.models import load_condition_types, load_partner_configs
+from edi_price.domain.state import EmailDraft
+from edi_price.llm.provider import LLMConfig
+from edi_price.store import audit
+from edi_price.store.db import connect, scoped
+
+REPO = Path(__file__).resolve().parents[3]
+DECISIONS = ["CONTACT_CUSTOMER", "RELEASE_AS_IS", "FIX_PRICE_SHEET", "FIX_CLEO_MAP", "REPRICE_ORDER", "NO_ACTION"]
+
+REQUESTS = Counter("edi_api_requests_total", "API requests", ["route", "status"])
+LATENCY = Histogram("edi_api_latency_seconds", "API latency", ["route"])
+ACTIONS = Counter("edi_actions_total", "Approved actions carried out", ["action"])
+REFUSED = Counter("edi_actions_refused_total", "Actions refused", ["action", "reason"])
+ANALYSES = Counter("edi_case_analyses_total", "Root-cause runs", ["outcome"])
+OPEN_CASES = Gauge("edi_open_cases", "Open cases", ["status"])
+OPEN_USD = Gauge("edi_open_usd_at_stake", "Dollars at stake on open cases")
+OPEN_QUESTIONS = Gauge("edi_open_questions", "Questions waiting for a person")
+
+
+class Settings:
+    """Wiring from the environment. Heavy objects load once, on first use."""
+
+    def __init__(self):
+        self.data = Path(os.environ.get("DATA_DIR", "data"))
+        self.agent_provider = os.environ.get("AGENT_PROVIDER", "baseline")   # baseline costs nothing
+        self.lock = threading.Lock()                                          # one agent run at a time
+
+    @cached_property
+    def partners(self):
+        return load_partner_configs(REPO / "config" / "partners")
+
+    @cached_property
+    def llm(self) -> LLMConfig:
+        return LLMConfig(provider=None if self.agent_provider == "baseline" else self.agent_provider)
+
+    @cached_property
+    def provider(self):
+        if self.agent_provider == "baseline":
+            from edi_price.agents.baseline import BaselineProvider
+            return BaselineProvider()
+        from edi_price.llm.provider import make_provider
+        return make_provider(self.llm)
+
+    @cached_property
+    def index(self):
+        from edi_price.evidence.documents import load_documents
+        from edi_price.evidence.embeddings import default_embedder
+        from edi_price.evidence.index import EvidenceIndex
+        docs, _ = load_documents(self.data / "documents")
+        return EvidenceIndex(docs, default_embedder(cache_dir=self.data / ".cache"))
+
+    @cached_property
+    def price_store(self):
+        from edi_price.pricing.store import PriceStore
+        codes = [t.code for t in load_condition_types(REPO / "config" / "condition_types.yaml").condition_types]
+        return PriceStore.from_folder(self.data / "inbox" / "price_sheets", codes)
+
+    @cached_property
+    def saver(self):
+        from edi_price.store.case_service import checkpointer
+        return checkpointer()[0]
+
+    def case_service(self, conn):
+        from edi_price.store.case_service import CaseService
+        return CaseService(conn, self.index, self.price_store, self.provider, self.llm, self.saver)
+
+    def other_customers(self, customer_id: str) -> list[str]:
+        out = []
+        for p in self.partners.values():
+            for s in p.sold_to:
+                if s.customer_id != customer_id:
+                    out += [s.customer_id, s.name]
+        return out
+
+
+# ---- request scaffolding -------------------------------------------------------------------------------------
+def get_conn():
+    conn = connect()
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+def get_user(claims: dict = Depends(current_claims), conn=Depends(get_conn)) -> User:
+    user = user_from_claims(claims)
+    if not user.roles:
+        raise HTTPException(403, "no role in this application")
+    with scoped(conn, "app_api", []) as cur:
+        cur.execute("SELECT user_id, is_active FROM iam.users WHERE external_sub = %s", (user.sub,))
+        row = cur.fetchone()
+        if row is None:     # an admin may have assigned customers before the first login: claim that row
+            cur.execute("UPDATE iam.users SET external_sub = %s, display_name = %s WHERE email = %s AND "
+                        "external_sub = %s RETURNING user_id, is_active",
+                        (user.sub, user.name, user.email, f"pending:{user.email}"))
+            row = cur.fetchone()
+        if row is None:
+            cur.execute("INSERT INTO iam.users (external_sub, email, display_name) VALUES (%s,%s,%s) "
+                        "ON CONFLICT (external_sub) DO NOTHING RETURNING user_id, is_active",
+                        (user.sub, user.email, user.name))
+            row = cur.fetchone() or {"user_id": None, "is_active": True}
+            if row["user_id"] is None:
+                cur.execute("SELECT user_id, is_active FROM iam.users WHERE external_sub = %s", (user.sub,))
+                row = cur.fetchone()
+        if not row["is_active"]:
+            raise HTTPException(403, "user is disabled")
+        user.user_id = row["user_id"]
+        cur.execute("SELECT customer_id FROM iam.user_customers WHERE user_id = %s ORDER BY 1", (user.user_id,))
+        user.customers = [r["customer_id"] for r in cur.fetchall()]
+    return user
+
+
+def _case_customer(conn, user: User, case_id: uuid.UUID) -> dict:
+    with scoped(conn, "app_api", user.customers) as cur:
+        cur.execute("SELECT * FROM cases.cases WHERE case_id = %s", (case_id,))
+        c = cur.fetchone()
+    if c is None:
+        raise HTTPException(404, "case not found")            # also when it belongs to another customer
+    return c
+
+
+def _require(user: User, *roles: str) -> None:
+    if not user.has(*roles):
+        raise HTTPException(403, f"needs one of: {', '.join(roles)}")
+
+
+def _limits(conn) -> dict[str, dict[str, Decimal | None]]:
+    with scoped(conn, "app_api", []) as cur:
+        cur.execute("SELECT role_code, action_type, max_amount_usd FROM iam.role_limits")
+        out: dict = {}
+        for r in cur.fetchall():
+            out.setdefault(r["role_code"], {})[r["action_type"]] = r["max_amount_usd"]
+    return out
+
+
+def _actions(conn, user: User) -> ActionService:
+    """The action service with the database's role limits (iam.role_limits is the source of truth)."""
+    return ActionService(PgActionStore(conn, {user.sub: user.user_id}),
+                         default_mailer(Path(os.environ.get("DATA_DIR", "data"))),
+                         limits=_limits(conn) or ROLE_LIMITS)
+
+
+def _json(rows) -> list[dict]:
+    return json.loads(json.dumps(rows, default=str))
+
+
+# ---- request bodies -------------------------------------------------------------------------------------------
+class AnswerIn(BaseModel):
+    choice: str | None = Field(None, max_length=200)
+    note: str | None = Field(None, max_length=2000)
+
+
+class DecisionIn(BaseModel):
+    decision: Literal["CONTACT_CUSTOMER", "RELEASE_AS_IS", "FIX_PRICE_SHEET", "FIX_CLEO_MAP", "REPRICE_ORDER",
+                      "NO_ACTION"]
+    reason: str | None = Field(None, max_length=2000)
+    note_for_customer: str | None = Field(None, max_length=2000)
+    remember: bool = False
+
+
+class ConclusionIn(BaseModel):
+    approve: bool = True
+    reason: str | None = Field(None, max_length=1000)
+
+
+class DraftEditIn(BaseModel):
+    subject: str = Field(max_length=150)
+    body: str = Field(max_length=4000)
+
+
+class MemoryIn(BaseModel):
+    content: str = Field(max_length=1000)
+    memory_type: Literal["EPISODIC", "SEMANTIC", "PROCEDURAL"] = "SEMANTIC"
+    valid_from: str | None = None
+    source_case_id: uuid.UUID | None = None
+
+
+# ---- app ------------------------------------------------------------------------------------------------------
+def create_app(settings: Settings | None = None) -> FastAPI:
+    s = settings or Settings()
+    app = FastAPI(title="EDI price compliance", version="0.5.0")
+    app.state.settings = s
+    app.add_middleware(CORSMiddleware, allow_origins=os.environ.get("DASHBOARD_ORIGIN", "http://localhost:3000")
+                       .split(","), allow_methods=["GET", "POST", "PATCH"], allow_headers=["authorization",
+                                                                                         "content-type"])
+
+    @app.middleware("http")
+    async def metrics_mw(request: Request, call_next):
+        t = time.time()
+        response = await call_next(request)
+        path = getattr(request.scope.get("route"), "path", None) or "other"   # route templates, never ids
+        REQUESTS.labels(path, str(response.status_code)).inc()
+        LATENCY.labels(path).observe(time.time() - t)
+        return response
+
+    @app.exception_handler(ActionError)
+    async def action_error(_: Request, e: ActionError):
+        return JSONResponse({"detail": str(e)}, status_code=403)
+
+    @app.get("/api/health")
+    def health():
+        return {"ok": True, "agent_provider": s.agent_provider}
+
+    @app.get("/metrics")
+    def metrics(conn=Depends(get_conn)):
+        with conn.cursor() as cur:        # aggregate counts only; no customer data leaves this endpoint
+            cur.execute("SELECT status, count(*) AS n, coalesce(sum(amount_at_stake),0) AS usd FROM cases.cases "
+                        "WHERE status NOT IN ('CLOSED','SUPERSEDED') GROUP BY status")
+            rows = cur.fetchall()
+            OPEN_CASES.clear()
+            for r in rows:
+                OPEN_CASES.labels(r["status"]).set(r["n"])
+            OPEN_USD.set(float(sum(r["usd"] for r in rows)))
+            cur.execute("SELECT count(*) AS n FROM hitl.questions WHERE status = 'OPEN'")
+            OPEN_QUESTIONS.set(cur.fetchone()["n"])
+        conn.rollback()
+        return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+
+    @app.get("/api/me")
+    def me(user: User = Depends(get_user)):
+        return {"name": user.name, "email": user.email, "roles": sorted(user.roles), "customers": user.customers}
+
+    @app.get("/api/queue")
+    def queue(user: User = Depends(get_user), conn=Depends(get_conn)):
+        """Needs your input: open questions you may answer, by ship date and dollars at stake."""
+        with scoped(conn, "app_api", user.customers) as cur:
+            cur.execute("SELECT q.question_id, q.case_id, q.trigger, q.question_text, q.options, q.required_role, "
+                        "q.asked_by, q.created_at, c.case_ref, c.customer_id, cu.name AS customer_name, "
+                        "c.requested_ship_date, c.amount_at_stake, c.case_type "
+                        "FROM hitl.questions q JOIN cases.cases c ON c.case_id = q.case_id "
+                        "JOIN master.customers cu ON cu.customer_id = c.customer_id "
+                        "WHERE q.status = 'OPEN' AND q.required_role = ANY(%s) "
+                        "ORDER BY c.requested_ship_date NULLS LAST, c.amount_at_stake DESC LIMIT 200",
+                        (sorted(user.roles),))
+            return _json(cur.fetchall())
+
+    @app.get("/api/cases")
+    def cases(status: str | None = None, stage: str | None = None, q: str | None = None, limit: int = 100,
+              user: User = Depends(get_user), conn=Depends(get_conn)):
+        sql = ("SELECT c.case_id, c.case_ref, c.customer_id, cu.name AS customer_name, c.case_type, c.status, "
+               "c.po_number, c.po_version, c.po_date, c.requested_ship_date, c.amount_at_stake, c.priority_score, "
+               "c.updated_at FROM cases.cases c JOIN master.customers cu ON cu.customer_id = c.customer_id WHERE true")
+        args: list = []
+        if status:
+            sql += " AND c.status = %s"
+            args.append(status)
+        else:
+            sql += " AND c.status NOT IN ('CLOSED','SUPERSEDED','SENT')"
+        if stage:
+            sql += " AND c.case_type = %s"
+            args.append(stage)
+        if q:
+            sql += " AND (c.po_number ILIKE %s OR cu.name ILIKE %s)"
+            args += [f"%{q}%", f"%{q}%"]
+        sql += " ORDER BY c.priority_score DESC NULLS LAST LIMIT %s"
+        args.append(min(max(limit, 1), 500))
+        with scoped(conn, "app_api", user.customers) as cur:
+            cur.execute(sql, args)
+            return _json(cur.fetchall())
+
+    @app.get("/api/cases/{case_id}")
+    def case_detail(case_id: uuid.UUID, user: User = Depends(get_user), conn=Depends(get_conn)):
+        c = _case_customer(conn, user, case_id)
+        with scoped(conn, "app_api", user.customers) as cur:
+            q = {}
+            for name, sql in {
+                "lines": "SELECT case_line_id, line_no, material, qty, uom, expected_net, customer_net, sap_net, "
+                         "difference, amount_at_stake, waterfall FROM cases.case_lines WHERE case_id = %s "
+                         "ORDER BY line_no",
+                "diagnoses": "SELECT diagnosis_id, case_line_id, attempt, categories, explanation, recommended_action, "
+                             "confidence, status, detail, created_at FROM cases.diagnoses WHERE case_id = %s "
+                             "ORDER BY created_at DESC",
+                "questions": "SELECT q.*, a.choice, a.note, a.answered_at, u.display_name AS answered_by "
+                             "FROM hitl.questions q LEFT JOIN hitl.answers a ON a.question_id = q.question_id "
+                             "LEFT JOIN iam.users u ON u.user_id = a.user_id WHERE q.case_id = %s "
+                             "ORDER BY q.created_at",
+                "decisions": "SELECT d.*, u.display_name FROM cases.decisions d JOIN iam.users u ON "
+                             "u.user_id = d.user_id WHERE case_id = %s ORDER BY decided_at",
+                "drafts": "SELECT draft_id, template_id, subject, body, status, policy_checks, left_out, "
+                          "reviewer_note, created_at FROM outbound.email_drafts WHERE case_id = %s "
+                          "ORDER BY created_at DESC",
+                "history": "SELECT from_status, to_status, actor_type, actor_id, reason, at FROM "
+                           "cases.case_transitions WHERE case_id = %s ORDER BY at, id",
+            }.items():
+                cur.execute(sql, (case_id,))
+                q[name] = cur.fetchall()
+            cur.execute("SELECT name FROM master.customers WHERE customer_id = %s", (c["customer_id"],))
+            c["customer_name"] = cur.fetchone()["name"]
+        for d in q["diagnoses"]:          # the reviewer sees the evidence and numbers, not internal run logs
+            detail = d.pop("detail") or {}
+            diag = detail.get("diagnosis") or {}
+            d["evidence"] = diag.get("evidence", [])
+            d["numbers_used"] = diag.get("numbers_used", {})
+            d["verdict"] = (detail.get("verdict") or {}).get("verdict")
+            d["question"] = diag.get("question")
+        return _json({"case": c, **q, "two_person_usd": TWO_PERSON_USD})
+
+    @app.post("/api/cases/{case_id}/analyze")
+    def analyze(case_id: uuid.UUID, user: User = Depends(get_user), conn=Depends(get_conn)):
+        _require(user, "SALES_REP", "PRICING_MGR", "AR_ANALYST", "EDI_IT")
+        c = _case_customer(conn, user, case_id)
+        with s.lock:
+            try:
+                out = s.case_service(conn).analyze(case_id, c["customer_id"], user.email)
+            except (ValueError, LookupError) as e:
+                raise HTTPException(409, str(e)) from e
+        ANALYSES.labels(out["status"]).inc()
+        return out
+
+    @app.post("/api/questions/{question_id}/answer")
+    def answer(question_id: uuid.UUID, body: AnswerIn, user: User = Depends(get_user), conn=Depends(get_conn)):
+        with scoped(conn, "app_api", user.customers) as cur:
+            cur.execute("SELECT customer_id, required_role, status FROM hitl.questions WHERE question_id = %s",
+                        (question_id,))
+            q = cur.fetchone()
+        if q is None:
+            raise HTTPException(404, "question not found")
+        _require(user, q["required_role"], "PRICING_MGR")
+        with s.lock:
+            try:
+                return s.case_service(conn).answer(question_id, q["customer_id"], user.user_id, user.email,
+                                                   body.choice, body.note)
+            except LookupError as e:
+                raise HTTPException(409, str(e)) from e
+
+    @app.post("/api/cases/{case_id}/conclusion")
+    def conclusion(case_id: uuid.UUID, body: ConclusionIn, user: User = Depends(get_user), conn=Depends(get_conn)):
+        """Accept (or reject) the latest diagnosis. Over the two-person amount a second approver must agree."""
+        _require(user, "SALES_REP", "PRICING_MGR", "AR_ANALYST")
+        c = _case_customer(conn, user, case_id)
+        acts = _actions(conn, user)
+        with scoped(conn, "app_api", [c["customer_id"]]) as cur:
+            cur.execute("SELECT diagnosis_id, status FROM cases.diagnoses WHERE case_id = %s ORDER BY created_at DESC "
+                        "LIMIT 1", (case_id,))
+            d = cur.fetchone()
+            if d is None:
+                raise HTTPException(409, "no diagnosis yet: analyse the case first")
+            if not body.approve:
+                audit.append(cur, actor_type="USER", actor_id=user.email, action="CONCLUSION_REJECTED",
+                             entity_type="diagnosis", entity_id=d["diagnosis_id"], customer_id=c["customer_id"],
+                             details={"reason": body.reason})
+                return {"status": "REJECTED_BY_REVIEWER"}
+            first = None
+            if c["amount_at_stake"] and c["amount_at_stake"] > TWO_PERSON_USD:
+                # a first approval is a pending hitl.approvals row without a token; a different person completes it
+                cur.execute("SELECT a.approval_id, a.approver_roles, u.external_sub, u.email FROM hitl.approvals a "
+                            "JOIN iam.users u ON u.user_id = a.approved_by WHERE a.target_id = %s AND "
+                            "a.action_type = 'PRICE_CONCLUSION' AND a.second_approver IS NULL AND NOT EXISTS ("
+                            "SELECT 1 FROM hitl.approval_tokens t WHERE t.approval_id = a.approval_id) "
+                            "ORDER BY a.approved_at DESC LIMIT 1", (d["diagnosis_id"],))
+                prev = cur.fetchone()
+                if prev is None or prev["external_sub"] == user.sub:
+                    if prev is None:
+                        acts._check_limit(user.roles, "PRICE_CONCLUSION", c["amount_at_stake"])
+                        cur.execute("INSERT INTO hitl.approvals (customer_id, action_type, target_id, amount_usd, "
+                                    "approved_by, approver_roles) VALUES (%s,'PRICE_CONCLUSION',%s,%s,%s,%s)",
+                                    (c["customer_id"], d["diagnosis_id"], c["amount_at_stake"], user.user_id,
+                                     sorted(user.roles)))
+                        audit.append(cur, actor_type="USER", actor_id=user.email, action="CONCLUSION_FIRST_APPROVAL",
+                                     entity_type="diagnosis", entity_id=d["diagnosis_id"],
+                                     customer_id=c["customer_id"], details={"amount": c["amount_at_stake"]})
+                    return {"status": "WAITING_FOR_SECOND_APPROVER",
+                            "detail": f"over ${TWO_PERSON_USD}: a second, different approver must also approve"}
+                first = prev
+        with scoped(conn, "app_api", [c["customer_id"]]) as cur:
+            if first:
+                cur.execute("SELECT user_id FROM iam.users WHERE external_sub = %s", (first["external_sub"],))
+                acts.store.user_ids[first["external_sub"]] = cur.fetchone()["user_id"]
+            token = acts.approve(user=user.sub, roles=user.roles, action_type="PRICE_CONCLUSION",
+                                 target_id=d["diagnosis_id"], customer_id=c["customer_id"],
+                                 amount_usd=c["amount_at_stake"],
+                                 second_approver=first["external_sub"] if first else None,
+                                 second_roles=set(first["approver_roles"] or []) if first else None)
+        with scoped(conn, "svc_action", [c["customer_id"]]) as cur:
+            acts.store.use_token(token_hash(token), "PRICE_CONCLUSION", d["diagnosis_id"], datetime.now(UTC))
+            cur.execute("UPDATE cases.diagnoses SET status = 'APPROVED' WHERE diagnosis_id = %s", (d["diagnosis_id"],))
+            cur.execute("UPDATE cases.cases SET status = 'APPROVED', updated_at = now() WHERE case_id = %s", (case_id,))
+            cur.execute("INSERT INTO cases.case_transitions (case_id, customer_id, from_status, to_status, actor_type, "
+                        "actor_id, reason) VALUES (%s,%s,%s,'APPROVED','USER',%s,'price conclusion approved')",
+                        (case_id, c["customer_id"], c["status"], user.email))
+            audit.append(cur, actor_type="USER", actor_id=user.email, action="CONCLUSION_APPROVED",
+                         entity_type="diagnosis", entity_id=d["diagnosis_id"], customer_id=c["customer_id"],
+                         details={"amount": c["amount_at_stake"],
+                                  "second_approver": first["email"] if first else None})
+        ACTIONS.labels("PRICE_CONCLUSION").inc()
+        return {"status": "APPROVED"}
+
+    @app.post("/api/cases/{case_id}/decision")
+    def decision(case_id: uuid.UUID, body: DecisionIn, user: User = Depends(get_user), conn=Depends(get_conn)):
+        """The reviewer chooses what to do. Contacting the customer starts the Comms agent (a draft only)."""
+        _require(user, "SALES_REP", "PRICING_MGR", "AR_ANALYST", "EDI_IT")
+        c = _case_customer(conn, user, case_id)
+        with scoped(conn, "app_api", [c["customer_id"]]) as cur:
+            cur.execute("SELECT recommended_action, categories, status FROM cases.diagnoses WHERE case_id = %s "
+                        "ORDER BY created_at DESC LIMIT 1", (case_id,))
+            d = cur.fetchone()
+            if body.decision == "CONTACT_CUSTOMER" and (d is None or d["status"] != "APPROVED"):
+                raise HTTPException(409, "approve the price conclusion before contacting the customer")
+            cur.execute("INSERT INTO cases.decisions (case_id, customer_id, user_id, decision, recommended_action, "
+                        "reason, remember) VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING decision_id",
+                        (case_id, c["customer_id"], user.user_id, body.decision, d["recommended_action"] if d else None,
+                         body.reason, body.remember))
+            decision_id = cur.fetchone()["decision_id"]
+            audit.append(cur, actor_type="USER", actor_id=user.email, action="DECISION", entity_type="case",
+                         entity_id=case_id, customer_id=c["customer_id"],
+                         details={"decision": body.decision, "recommended": d["recommended_action"] if d else None,
+                                  "reason": body.reason})
+            memory_id = None
+            if body.remember or (d and body.decision != d["recommended_action"] and body.reason):
+                # a candidate only: it becomes memory after a WRITE_MEMORY approval
+                text = (f"Case {c['case_ref']}: reviewer chose {body.decision}"
+                        + (f" (agent recommended {d['recommended_action']})" if d else "")
+                        + (f". Reason: {body.reason}" if body.reason else ""))
+                cur.execute("INSERT INTO memory.memory_items (customer_id, memory_type, content, structured, "
+                            "source_case_id, valid_from, status) VALUES (%s,'EPISODIC',%s,%s,%s,%s,'PROPOSED') "
+                            "RETURNING memory_id", (c["customer_id"], text, json.dumps({
+                                "decision": body.decision, "categories": d["categories"] if d else []}),
+                                case_id, c["po_date"]))
+                memory_id = cur.fetchone()["memory_id"]
+            if body.decision != "CONTACT_CUSTOMER":
+                to = "CLOSED" if body.decision in ("RELEASE_AS_IS", "NO_ACTION") else c["status"]
+                if to != c["status"]:
+                    cur.execute("UPDATE cases.cases SET status = %s, closed_at = now(), updated_at = now() "
+                                "WHERE case_id = %s", (to, case_id))
+                    cur.execute("INSERT INTO cases.case_transitions (case_id, customer_id, from_status, to_status, "
+                                "actor_type, actor_id, reason) VALUES (%s,%s,%s,%s,'USER',%s,%s)",
+                                (case_id, c["customer_id"], c["status"], to, user.email, body.decision))
+                return {"decision_id": str(decision_id), "memory_candidate": str(memory_id) if memory_id else None}
+        # CONTACT_CUSTOMER: Comms drafts from approved fields only, as agent_comms
+        partner = s.partners.get(_partner_of(conn, c["customer_id"]))
+        note = body.note_for_customer or ""
+        with scoped(conn, "agent_comms", [c["customer_id"]]) as cur:
+            try:
+                case = approved_case_from_view(cur, case_id, note, bool(partner and partner.ack_855
+                                                                         .accepts_price_change_status),
+                                               s.other_customers(c["customer_id"]))
+            except LookupError as e:
+                raise HTTPException(409, str(e)) from e
+        # sentences no compliant email can contain are removed before Comms sees the note, and listed for the
+        # reviewer; the model never sees, say, a credit offer it would have to ignore
+        kept, removed = compliant_part(note, case)
+        case.reason_text = kept or "Please review the price below against our current price for your account."
+        try:
+            with s.lock:
+                result = run_comms(case, s.provider, s.llm)
+            draft, checks = result.draft, result.checks
+            status = "PASSED_JUDGE" if all(ch.passed for ch in checks) else "DRAFT"
+        except AgentFailed as e:
+            return {"decision_id": str(decision_id), "draft": None, "detail": f"no compliant draft: {e}",
+                    "left_out": removed}
+        with scoped(conn, "agent_comms", [c["customer_id"]]) as cur:
+            cur.execute("INSERT INTO outbound.email_drafts (case_id, customer_id, contact_id, template_id, subject, "
+                        "body, status, policy_checks, left_out, reviewer_note) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+                        "RETURNING draft_id",
+                        (case_id, c["customer_id"], draft.contact_id, draft.template_id, draft.subject, draft.body,
+                         status, json.dumps([ch.model_dump() for ch in checks]),
+                         json.dumps(removed), note))
+            draft_id = cur.fetchone()["draft_id"]
+            audit.append(cur, actor_type="AGENT", actor_id="comms", action="DRAFT_CREATED", entity_type="email_draft",
+                         entity_id=draft_id, customer_id=c["customer_id"], details={"template": draft.template_id})
+        return {"decision_id": str(decision_id), "draft_id": str(draft_id), "status": status,
+                "memory_candidate": str(memory_id) if memory_id else None}
+
+    @app.patch("/api/drafts/{draft_id}")
+    def edit_draft(draft_id: uuid.UUID, body: DraftEditIn, user: User = Depends(get_user), conn=Depends(get_conn)):
+        """A reviewer's edit replaces the draft; policy checks run again and any approval must be new."""
+        _require(user, "SALES_REP", "PRICING_MGR")
+        d, case = _draft_and_case(conn, user, s, draft_id)
+        new = EmailDraft(case_id=d["case_id"], contact_id=d["contact_id"], template_id=d["template_id"],
+                         subject=body.subject, body=body.body, referenced_po=case.po_number,
+                         amounts_mentioned={}, flag_855_price_change=False)
+        checks = policy_checks(new, case)
+        with scoped(conn, "app_api", [d["customer_id"]]) as cur:
+            cur.execute("UPDATE outbound.email_drafts SET status = 'REJECTED' WHERE draft_id = %s", (draft_id,))
+        with scoped(conn, "agent_comms", [d["customer_id"]]) as cur:
+            cur.execute("INSERT INTO outbound.email_drafts (case_id, customer_id, contact_id, template_id, subject, "
+                        "body, status, policy_checks, left_out, reviewer_note) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+                        "RETURNING draft_id",
+                        (d["case_id"], d["customer_id"], d["contact_id"], d["template_id"], body.subject, body.body,
+                         "PASSED_JUDGE" if all(ch.passed for ch in checks) else "DRAFT",
+                         json.dumps([ch.model_dump() for ch in checks]), json.dumps(d["left_out"]), d["reviewer_note"]))
+            new_id = cur.fetchone()["draft_id"]
+            audit.append(cur, actor_type="USER", actor_id=user.email, action="DRAFT_EDITED", entity_type="email_draft",
+                         entity_id=new_id, customer_id=d["customer_id"], details={"replaces": str(draft_id)})
+        return {"draft_id": str(new_id), "policy_checks": [ch.model_dump() for ch in checks]}
+
+    @app.post("/api/drafts/{draft_id}/send")
+    def send(draft_id: uuid.UUID, user: User = Depends(get_user), conn=Depends(get_conn)):
+        """Approve and send in one click: the approval token is issued and spent server-side, once."""
+        _require(user, "SALES_REP", "PRICING_MGR")
+        d, case = _draft_and_case(conn, user, s, draft_id)
+        if d["status"] != "PASSED_JUDGE":
+            REFUSED.labels("SEND_EMAIL", "policy").inc()
+            raise HTTPException(409, "this draft does not pass the policy checks; edit it first")
+        draft = EmailDraft(case_id=d["case_id"], contact_id=d["contact_id"], template_id=d["template_id"],
+                           subject=d["subject"], body=d["body"], referenced_po=case.po_number,
+                           amounts_mentioned={}, flag_855_price_change=False)
+        acts = _actions(conn, user)
+        with scoped(conn, "app_api", [d["customer_id"]]) as cur:
+            cur.execute("SELECT amount_at_stake FROM cases.cases WHERE case_id = %s", (d["case_id"],))
+            amount = cur.fetchone()["amount_at_stake"]
+            token = acts.approve(user=user.sub, roles=user.roles, action_type="SEND_EMAIL", target_id=draft_id,
+                                 customer_id=d["customer_id"], amount_usd=amount)
+        with scoped(conn, "svc_action", [d["customer_id"]]) as cur:
+            cur.execute("SELECT email FROM master.customer_contacts WHERE contact_id = %s AND is_approved",
+                        (d["contact_id"],))
+            contact = cur.fetchone()
+            if contact is None:
+                raise HTTPException(409, "the recipient is no longer an approved contact")
+            row = acts.send_email(token, draft=draft, case=case, contact_email=contact["email"],
+                                  target_id=draft_id)
+            cur.execute("UPDATE outbound.email_drafts SET status = 'SENT' WHERE draft_id = %s", (draft_id,))
+            cur.execute("UPDATE cases.cases SET status = 'SENT', updated_at = now() WHERE case_id = %s",
+                        (d["case_id"],))
+            cur.execute("INSERT INTO cases.case_transitions (case_id, customer_id, from_status, to_status, actor_type, "
+                        "actor_id, reason) VALUES (%s,%s,'APPROVED','SENT','USER',%s,'customer email sent')",
+                        (d["case_id"], d["customer_id"], user.email))
+            audit.append(cur, actor_type="USER", actor_id=user.email, action="EMAIL_SENT", entity_type="email_draft",
+                         entity_id=draft_id, customer_id=d["customer_id"],
+                         details={"outbox_id": row.outbox_id, "to_contact": d["contact_id"]})
+        ACTIONS.labels("SEND_EMAIL").inc()
+        return {"status": row.status, "outbox_id": str(row.outbox_id)}
+
+    @app.get("/api/billing")
+    def billing(user: User = Depends(get_user), conn=Depends(get_conn)):
+        """Lines SAP is about to bill above the customer's price, before the next :00 billing job."""
+        now = datetime.now(UTC)
+        deadline = (now + timedelta(hours=1)).replace(minute=0, second=0, microsecond=0)
+        with scoped(conn, "app_api", user.customers) as cur:
+            cur.execute("SELECT c.case_id, c.case_ref, c.customer_id, cu.name AS customer_name, c.po_number, "
+                        "c.status, c.amount_at_stake, c.requested_ship_date, sum(cl.sap_net * cl.qty) AS billed_usd "
+                        "FROM cases.cases c JOIN master.customers cu ON cu.customer_id = c.customer_id "
+                        "JOIN cases.case_lines cl ON cl.case_id = c.case_id WHERE c.case_type = 'BILLING_CHECK' "
+                        "AND c.status NOT IN ('CLOSED','SUPERSEDED') GROUP BY c.case_id, cu.name "
+                        "ORDER BY c.amount_at_stake DESC LIMIT 200")
+            return _json({"next_billing_job": deadline, "flags": cur.fetchall()})
+
+    @app.post("/api/cases/{case_id}/clear-invoice")
+    def clear_invoice(case_id: uuid.UUID, body: ConclusionIn, user: User = Depends(get_user),
+                      conn=Depends(get_conn)):
+        """AR clears a flagged line to be invoiced as is (role dollar limits apply)."""
+        _require(user, "AR_ANALYST", "PRICING_MGR")
+        c = _case_customer(conn, user, case_id)
+        if c["case_type"] != "BILLING_CHECK":
+            raise HTTPException(409, "only billing-check cases can be cleared")
+        acts = _actions(conn, user)
+        with scoped(conn, "app_api", [c["customer_id"]]) as cur:
+            token = acts.approve(user=user.sub, roles=user.roles, action_type="CLEAR_INVOICE", target_id=case_id,
+                                 customer_id=c["customer_id"], amount_usd=c["amount_at_stake"])
+        with scoped(conn, "svc_action", [c["customer_id"]]) as cur:
+            acts.clear_invoice(token, flag_id=case_id)
+            cur.execute("UPDATE cases.cases SET status = 'CLOSED', closed_at = now(), updated_at = now() "
+                        "WHERE case_id = %s", (case_id,))
+            cur.execute("INSERT INTO cases.case_transitions (case_id, customer_id, from_status, to_status, actor_type, "
+                        "actor_id, reason) VALUES (%s,%s,%s,'CLOSED','USER',%s,%s)",
+                        (case_id, c["customer_id"], c["status"], user.email, body.reason or "invoice cleared"))
+            audit.append(cur, actor_type="USER", actor_id=user.email, action="INVOICE_CLEARED", entity_type="case",
+                         entity_id=case_id, customer_id=c["customer_id"],
+                         details={"amount": c["amount_at_stake"], "reason": body.reason})
+        ACTIONS.labels("CLEAR_INVOICE").inc()
+        return {"status": "CLOSED"}
+
+    @app.get("/api/memory")
+    def memory(status: str | None = None, user: User = Depends(get_user), conn=Depends(get_conn)):
+        with scoped(conn, "app_api", user.customers) as cur:
+            cur.execute("SELECT m.memory_id, m.customer_id, cu.name AS customer_name, m.memory_type, m.content, "
+                        "m.status, m.valid_from, m.valid_to, m.source_case_id, m.approved_at, u.display_name AS "
+                        "approved_by FROM memory.memory_items m JOIN master.customers cu ON cu.customer_id = "
+                        "m.customer_id LEFT JOIN iam.users u ON u.user_id = m.approved_by "
+                        + ("WHERE m.status = %s " if status else "") + "ORDER BY m.created_at DESC LIMIT 200",
+                        (status,) if status else ())
+            return _json(cur.fetchall())
+
+    @app.post("/api/memory")
+    def propose_memory(body: MemoryIn, customer_id: str, user: User = Depends(get_user), conn=Depends(get_conn)):
+        """Propose a fact about a customer. It is used only after a WRITE_MEMORY approval."""
+        if customer_id not in user.customers:
+            raise HTTPException(404, "customer not found")
+        with scoped(conn, "app_api", [customer_id]) as cur:
+            cur.execute("INSERT INTO memory.memory_items (customer_id, memory_type, content, source_case_id, "
+                        "valid_from, status) VALUES (%s,%s,%s,%s,%s,'PROPOSED') RETURNING memory_id",
+                        (customer_id, body.memory_type, body.content, body.source_case_id, body.valid_from))
+            mid = cur.fetchone()["memory_id"]
+            audit.append(cur, actor_type="USER", actor_id=user.email, action="MEMORY_PROPOSED", entity_type="memory",
+                         entity_id=mid, customer_id=customer_id, details={"content": body.content})
+        return {"memory_id": str(mid), "status": "PROPOSED"}
+
+    @app.post("/api/memory/{memory_id}/approve")
+    def approve_memory(memory_id: uuid.UUID, user: User = Depends(get_user), conn=Depends(get_conn)):
+        _require(user, "PRICING_MGR", "EDI_IT", "ADMIN")
+        m = _memory_row(conn, user, memory_id)
+        if m["status"] != "PROPOSED":
+            raise HTTPException(409, f"memory is {m['status']}")
+        acts = _actions(conn, user)
+        with scoped(conn, "app_api", [m["customer_id"]]) as cur:
+            token = acts.approve(user=user.sub, roles=user.roles, action_type="WRITE_MEMORY", target_id=memory_id,
+                                 customer_id=m["customer_id"])
+        with scoped(conn, "svc_action", [m["customer_id"]]) as cur:
+            acts.store.use_token(token_hash(token), "WRITE_MEMORY", memory_id, datetime.now(UTC))
+            cur.execute("UPDATE memory.memory_items SET status = 'ACTIVE', approved_by = %s, approved_at = now() "
+                        "WHERE memory_id = %s", (user.user_id, memory_id))
+            audit.append(cur, actor_type="USER", actor_id=user.email, action="MEMORY_APPROVED", entity_type="memory",
+                         entity_id=memory_id, customer_id=m["customer_id"], details={})
+        ACTIONS.labels("WRITE_MEMORY").inc()
+        return {"status": "ACTIVE"}
+
+    @app.post("/api/memory/{memory_id}/retire")
+    def retire_memory(memory_id: uuid.UUID, user: User = Depends(get_user), conn=Depends(get_conn)):
+        _require(user, "PRICING_MGR", "EDI_IT", "ADMIN")
+        m = _memory_row(conn, user, memory_id)
+        with scoped(conn, "app_api", [m["customer_id"]]) as cur:
+            cur.execute("UPDATE memory.memory_items SET status = 'RETIRED', valid_to = current_date "
+                        "WHERE memory_id = %s", (memory_id,))
+            audit.append(cur, actor_type="USER", actor_id=user.email, action="MEMORY_RETIRED", entity_type="memory",
+                         entity_id=memory_id, customer_id=m["customer_id"], details={})
+        return {"status": "RETIRED"}
+
+    @app.get("/api/audit/verify")
+    def verify_audit(user: User = Depends(get_user), conn=Depends(get_conn)):
+        _require(user, "ADMIN")
+        with scoped(conn, "app_api", []) as cur:
+            broken = audit.verify_chain(cur)
+        return {"intact": broken is None, "first_broken_id": broken}
+
+    return app
+
+
+def _partner_of(conn, customer_id: str) -> str | None:
+    with scoped(conn, "app_api", [customer_id]) as cur:
+        cur.execute("SELECT partner_id FROM master.customers WHERE customer_id = %s", (customer_id,))
+        r = cur.fetchone()
+    return r["partner_id"] if r else None
+
+
+def _memory_row(conn, user: User, memory_id: uuid.UUID) -> dict:
+    with scoped(conn, "app_api", user.customers) as cur:
+        cur.execute("SELECT * FROM memory.memory_items WHERE memory_id = %s", (memory_id,))
+        m = cur.fetchone()
+    if m is None:
+        raise HTTPException(404, "memory item not found")
+    return m
+
+
+def _draft_and_case(conn, user: User, s: Settings, draft_id: uuid.UUID):
+    with scoped(conn, "app_api", user.customers) as cur:
+        cur.execute("SELECT * FROM outbound.email_drafts WHERE draft_id = %s", (draft_id,))
+        d = cur.fetchone()
+    if d is None:
+        raise HTTPException(404, "draft not found")
+    partner = s.partners.get(_partner_of(conn, d["customer_id"]))
+    with scoped(conn, "agent_comms", [d["customer_id"]]) as cur:
+        case = approved_case_from_view(cur, d["case_id"], d["reviewer_note"] or "",
+                                       bool(partner and partner.ack_855.accepts_price_change_status),
+                                       s.other_customers(d["customer_id"]))
+    return d, case
+
+
+
+def main() -> None:
+    import uvicorn
+
+    from edi_price.llm.provider import load_dotenv
+    load_dotenv()
+    uvicorn.run(create_app(), host=os.environ.get("API_HOST", "127.0.0.1"), port=int(os.environ.get("API_PORT",
+                                                                                                    "8000")))

@@ -45,6 +45,7 @@ class Deps:
     provider: LLMProvider
     llm: LLMConfig
     case_line_id: uuid.UUID
+    memory: list[dict] | None = None
 
 
 def _move(state: CaseGraphState, to: CaseStatus) -> dict:
@@ -63,7 +64,7 @@ def _run_dict(rec) -> dict:
 def build_graph(deps: Deps, checkpointer=None):
     candidates = [PriceCandidate.model_validate({k: v for k, v in c.items() if k != "points_to"})
                   for c in deps.case.candidates]
-    ev = EvidenceTools(deps.index, deps.store, deps.case)
+    ev = EvidenceTools(deps.index, deps.store, deps.case, deps.memory)
 
     def analyze(state: CaseGraphState) -> dict:
         verdict = state.get("verdict")

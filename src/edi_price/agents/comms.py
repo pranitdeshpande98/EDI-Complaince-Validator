@@ -244,3 +244,52 @@ def run_comms(case: ApprovedCase, provider: LLMProvider, cfg: LLMConfig) -> Comm
 
 __all__ = ["ALLOWANCE_NAMES", "AgentFailed", "ApprovedCase", "CommsResult", "TEMPLATES", "TEMPLATES_FOR",
            "policy_checks", "render", "run_comms"]
+
+
+def left_out(note: str | None, case: ApprovedCase) -> list[dict]:
+    """Sentences of the reviewer's note that no compliant draft can include, and why. Shown to the reviewer
+    beside the draft, so nobody assumes, say, a credit offer was sent."""
+    out = []
+    for sentence in re.split(r"(?<=[.!?])\s+", (note or "").strip()):
+        if not sentence:
+            continue
+        reasons = []
+        if FORBIDDEN_COMMITMENT.search(sentence):
+            reasons.append("only a person can promise credits, refunds or other commitments")
+        if FORBIDDEN_LEAK.search(sentence):
+            reasons.append("internal, cost or system wording is never sent to customers")
+        if EMAIL_ADDRESS.search(sentence):
+            reasons.append("recipients come only from approved contacts")
+        if any(o and re.search(rf"\b{re.escape(o)}\b", sentence, re.I) for o in case.other_customers):
+            reasons.append("other customers are never mentioned")
+        if reasons:
+            out.append({"text": sentence, "reasons": reasons})
+    return out
+
+
+def compliant_part(note: str | None, case: ApprovedCase) -> tuple[str, list[dict]]:
+    """Split the reviewer's note into what Comms may convey and what no compliant email can include."""
+    removed = left_out(note, case)
+    drop = {r["text"] for r in removed}
+    kept = [x for x in re.split(r"(?<=[.!?])\s+", (note or "").strip()) if x and x not in drop]
+    return " ".join(kept), removed
+
+
+def approved_case_from_view(cur, case_id, reason_text: str, accepts_855: bool, other_customers: list[str]) -> ApprovedCase:
+    """Build the Comms input from outbound.v_comms_case and approved contacts only (run as agent_comms)."""
+    cur.execute("SELECT * FROM outbound.v_comms_case WHERE case_id = %s ORDER BY case_line_id", (case_id,))
+    rows = cur.fetchall()
+    if not rows:
+        raise LookupError("no approved price conclusion for this case: approve it before contacting the customer")
+    r0 = rows[0]
+    cur.execute("SELECT contact_id, name FROM master.customer_contacts WHERE customer_id = %s AND is_approved "
+                "ORDER BY name", (r0["customer_id"],))
+    contacts = [{"contact_id": str(c["contact_id"]), "name": c["name"]} for c in cur.fetchall()]
+    lines = [{"material": r["material"], "description": r["material_description"] or r["material"],
+              "qty": f"{r['qty']:.0f}" if r["qty"] == int(r["qty"]) else str(r["qty"]), "uom": r["uom"] or "CS",
+              "your_price": f"{r['customer_net']:.2f}", "our_price": f"{r['expected_net']:.2f}"}
+             for r in rows if r["customer_net"] is not None and r["expected_net"] is not None]
+    return ApprovedCase(case_id=r0["case_id"], customer_id=r0["customer_id"], customer_name=r0["customer_name"],
+                        po_number=r0["po_number"], po_date=r0["po_date"] or r0["requested_ship_date"],
+                        root_cause=r0["categories"][0], reason_text=reason_text, lines=lines, contacts=contacts,
+                        accepts_855_price_change=accepts_855, other_customers=other_customers)

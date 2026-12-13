@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: edi-price
+    folder: EDI price compliance
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards

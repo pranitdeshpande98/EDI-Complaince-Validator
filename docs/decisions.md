@@ -4,6 +4,10 @@ Newest first. Each entry: decision, reason.
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-12-12 | Lines with a UOM or allowance code unknown to the partner config escalate before any agent (`UNKNOWN_EDI_PATTERN`) | Found by hand-written case HW-003: such lines passed as clean |
+| 2026-12-12 | Hand-written cases are formulas over a real clean line, with a list of acceptable outcomes | Valid for any seed; some situations have more than one defensible answer |
+| 2026-12-12 | Sheet review: code finds candidates (rules + Isolation Forest); the agent explains them and may dismiss only anomalies, never HIGH findings | Facts stay with code; the model adds explanation and judgement |
+| 2026-12-12 | Missing-tariff check only counts tariff notices already published on the sheet date | A reviewer cannot know an unpublished tariff |
 | 2026-12-12 | Root-cause v3 (confidence calibration, mapping matches are definite) and judge v2 (domain facts; REVISE only for concrete errors) | Dev on v2: accuracy 81.6%; 23 of 25 misses had the right category but were held by the judge (11 mapping cases) or by confidence 0.70-0.72 |
 | 2026-12-12 | Root-cause prompt v2: each matching hypothesis carries `points_to`; NO_EXPLANATION / OTHER_SHIP_TO_PRICE = customer error (not a reason to escalate); raw EDI = expected but IDoc differs = Cleo mapping | Dev run on v1 (gpt-6.1-terra): F1 0.10 customer error, 0.25 / 0.44 mapping, 26% needless escalations |
 | 2026-12-12 | OpenAI is the default provider (gpt-6.1-terra for all agents); Anthropic and Groq stay selectable per run | Owner's choice; terra fits the $0.05/case target better than the larger models |

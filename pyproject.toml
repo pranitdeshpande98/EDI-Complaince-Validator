@@ -16,6 +16,7 @@ dependencies = [
     "anthropic>=2.20.0",
     "fastembed>=0.9.1",
     "openai>=3.68.0",
+    "scikit-learn>=1.10.0",
 ]
 
 [dependency-groups]
@@ -29,6 +30,8 @@ synthgen = "synthgen.cli:main"
 edi-price-eval-tools = "edi_price.evals.tools_eval:main"
 edi-price-eval-agents = "edi_price.evals.agent_eval:main_agents"
 edi-price-eval-retrieval = "edi_price.evals.agent_eval:main_retrieval"
+edi-price-eval-sheets = "edi_price.evals.sheet_eval:main"
+edi-price-eval-handwritten = "edi_price.evals.handwritten:main"
 
 [build-system]
 requires = ["hatchling"]

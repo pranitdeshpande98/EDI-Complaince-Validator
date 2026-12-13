@@ -26,7 +26,10 @@ def write_sheets(master: Master, book: PriceBook, out: Path, rng: random.Random)
     folder = out / "inbox" / "price_sheets"
     folder.mkdir(parents=True, exist_ok=True)
     labels: list[dict] = []
-    tariffed = {m for e in book.events if e.kind == "TARIFF" for m in e.amounts}
+    tariffed: dict[str, object] = {}                 # material -> date the first tariff notice was published
+    for e in sorted((e for e in book.events if e.kind == "TARIFF"), key=lambda e: e.maintained_on):
+        for m in e.amounts:
+            tariffed.setdefault(m, e.maintained_on)
     for v, vdate in enumerate(book.sheet_versions(), start=1):
         rows = []
         for s in book.sheet_rows(vdate):
@@ -37,9 +40,14 @@ def write_sheets(master: Master, book: PriceBook, out: Path, rng: random.Random)
         _save(rows, folder / f"{name}.xlsx")                      # approved: what was uploaded to SAP
         if v > 2:                                                 # draft: what Sales submitted for review
             draft = [list(r) for r in rows]
+            seeded = []
             for kind in rng.sample(SEEDED_ERRORS, 3):
-                for lb in _seed_error(kind, draft, v, rng, tariffed):
-                    labels.append({**lb, "file": f"{name}_draft.xlsx"})
+                known = {m for m, pub in tariffed.items() if pub <= vdate}   # a reviewer can only know published tariffs
+                seeded += _seed_error(kind, draft, v, rng, known)
+            for lb in seeded:            # row numbers are taken AFTER all edits (an inserted row shifts the rest)
+                row_obj = lb.pop("row")
+                lb["excel_row"] = next(i for i, r in enumerate(draft) if r is row_obj) + 2
+                labels.append({**lb, "file": f"{name}_draft.xlsx"})
             _save(draft, folder / f"{name}_draft.xlsx")
     return labels
 
@@ -82,4 +90,4 @@ def _seed_error(kind: str, rows: list[list], version: int, rng: random.Random, t
         rows[i][HEADER.index("Change Reason")] = "PROMO"
     elif kind == "UNKNOWN_SHIP_TO":
         r[1] = "29999999"
-    return [{"sheet_version": version, "excel_row": i + 2, "finding_type": kind}]
+    return [{"sheet_version": version, "row": rows[i], "finding_type": kind}]

@@ -94,6 +94,14 @@ def judge_script(system: str, messages: list[dict], tools: list[dict]) -> LLMRes
                                             "rubric": {"clear": 3, "correct": 4, "actionable": 3}}, "j1")
 
 
+def sheet_review_script(system: str, messages: list[dict], tools: list[dict]) -> LLMResponse:
+    cands = json.loads(re.search(r"```json\n(.*?)\n```", messages[0]["content"], re.S).group(1))
+    findings = [{"candidate_id": c["candidate_id"], "keep": True, "severity": c["severity"],
+                 "explanation": c["detail"], "numbers_used": {k: str(v) for k, v in c["numbers"].items()}}
+                for c in cands]
+    return tool_response("submit_findings", {"findings": findings, "summary": f"{len(findings)} findings"}, "s1")
+
+
 class BaselineProvider(ScriptedProvider):
     def __init__(self):
         super().__init__(self._route)
@@ -101,4 +109,8 @@ class BaselineProvider(ScriptedProvider):
     @staticmethod
     def _route(system: str, messages: list[dict], tools: list[dict]) -> LLMResponse:
         names = {t["name"] for t in tools}
-        return judge_script(system, messages, tools) if "submit_verdict" in names else root_cause_script(system, messages, tools)
+        if "submit_verdict" in names:
+            return judge_script(system, messages, tools)
+        if "submit_findings" in names:
+            return sheet_review_script(system, messages, tools)
+        return root_cause_script(system, messages, tools)

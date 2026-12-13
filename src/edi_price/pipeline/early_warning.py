@@ -112,6 +112,11 @@ class Pipeline:
             if res.material is None:
                 out.append(LineResult(**base, flagged=True, escalate="UNKNOWN_ITEM"))
                 continue
+            raw = next(ln for ln in rpo.parsed.lines if ln.line_no == res.line_no)
+            if raw.sap_uom is None or any(a.condition_code is None for a in raw.allowances):
+                # a UOM or allowance code the partner config does not know: never guess, ask EDI/IT
+                out.append(LineResult(**base, flagged=True, escalate="UNKNOWN_EDI_PATTERN"))
+                continue
             ctx = self._context(rpo, res.line_no)
             if ctx is None:
                 out.append(LineResult(**base, flagged=True, escalate="NO_PRICE_ROW"))

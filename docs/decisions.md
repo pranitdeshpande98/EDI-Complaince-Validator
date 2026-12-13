@@ -4,6 +4,8 @@ Newest first. Each entry: decision, reason.
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-12-12 | Held-out test (101 cases, gpt-6.1-terra, prompts v3/v2): 97.8% accuracy, 0.992 macro F1, 100% numbers, $0.0145/case | Matches dev: no overfitting from tuning |
+| 2026-12-12 | Generator writes a freight change notice per affected customer; the original freight table gets an end date | Both test misses: the judge correctly flagged a freight table that contradicted the price sheet |
 | 2026-12-12 | Lines with a UOM or allowance code unknown to the partner config escalate before any agent (`UNKNOWN_EDI_PATTERN`) | Found by hand-written case HW-003: such lines passed as clean |
 | 2026-12-12 | Hand-written cases are formulas over a real clean line, with a list of acceptable outcomes | Valid for any seed; some situations have more than one defensible answer |
 | 2026-12-12 | Sheet review: code finds candidates (rules + Isolation Forest); the agent explains them and may dismiss only anomalies, never HIGH findings | Facts stay with code; the model adds explanation and judgement |

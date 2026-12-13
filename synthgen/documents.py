@@ -5,6 +5,7 @@ conflicting versions, and the adversarial (injection) set.
 """
 from __future__ import annotations
 
+from datetime import timedelta
 from pathlib import Path
 
 from synthgen.master import Master
@@ -78,9 +79,11 @@ below, for all customers. The surcharge reflects tariffs on imported ingredients
         rows = [f"| All other ship-tos | ${c.default_freight:.2f} |"]
         rows += [f"| {s.ship_to_id} {s.name} | ${s.freight_override:.2f} |"
                  for s in c.ship_tos if s.freight_override is not None]
+        change = next((e for e in book.events if e.kind == "FREIGHT" and cid in (e.customers or [])), None)
         _doc(folder / "agreements" / "freight_table.md",
              {"doc_key": f"DOC-FREIGHT-{cid}", "doc_type": "FREIGHT_TABLE", "customer_id": cid,
-              "effective_from": book.cfg.history_start.isoformat()},
+              "effective_from": book.cfg.history_start.isoformat(),
+              "effective_to": (change.valid_from - timedelta(days=1)).isoformat() if change else None},
              "# Freight table (ZOKF per CS)\n\n| Ship-to | ZOKF |\n| --- | --- |\n" + "\n".join(rows))
         keys.append(f"DOC-FREIGHT-{cid}")
 
@@ -102,6 +105,31 @@ below, for all customers. The surcharge reflects tariffs on imported ingredients
 | --- | --- |
 {codes}""")
         keys.append(f"GUIDE-{c.partner_id}-{cid}")
+
+    for ev in book.events:
+        if ev.kind != "FREIGHT":
+            continue
+        for cid in ev.customers or []:                     # freight changes are announced per customer
+            c = master.customers[cid]
+            rows = []
+            if cid in ev.amounts:
+                rows.append(f"| All other ship-tos | ${c.default_freight:.2f} | ${c.default_freight + ev.amounts[cid]:.2f} |")
+            for s in c.ship_tos:
+                if s.freight_override is not None and s.ship_to_id in ev.amounts:
+                    rows.append(f"| {s.ship_to_id} {s.name} | ${s.freight_override:.2f} | "
+                                f"${s.freight_override + ev.amounts[s.ship_to_id]:.2f} |")
+            _doc(root / c.slug / "agreements" / f"freight_change_{ev.valid_from.isoformat()}.md",
+                 {"doc_key": f"DOC-FREIGHT-CHANGE-{cid}", "doc_type": "FREIGHT_TABLE", "customer_id": cid,
+                  "effective_from": ev.valid_from.isoformat(), "published_on": ev.maintained_on.isoformat()},
+                 f"""# Freight rate change — {c.name}
+
+Effective **{ev.valid_from.isoformat()}**, freight (ZOKF) per case changes as follows. This replaces the
+earlier freight table from that date.
+
+| Ship-to | Old ZOKF | New ZOKF |
+| --- | --- | --- |
+""" + "\n".join(rows))
+            keys.append(f"DOC-FREIGHT-CHANGE-{cid}")
 
     for ev in book.events:
         if ev.kind in ("C310", "A260"):

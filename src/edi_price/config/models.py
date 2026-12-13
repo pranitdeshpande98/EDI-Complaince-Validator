@@ -82,7 +82,9 @@ class LineMap(_Strict):
     unit_price: str
     product_qualifier: str
     product_id: str
-    product_id_type: Literal["UK", "IN", "VN"]   # GTIN-14, buyer item (KNMT), vendor item (material)
+    # GTIN-14, buyer item (KNMT), vendor item (material), UPC-12, UPC case code, EAN-13. The parser looks for
+    # this qualifier among the PO1 product pairs, because partners send the pairs in varying order.
+    product_id_type: Literal["UK", "IN", "VN", "UP", "UA", "EN"]
     price_basis: str | None = None
 
 
@@ -93,6 +95,7 @@ class AllowanceMap(_Strict):
     rate: str
     uom: str
     amount_type: Literal["RATE_PER_UOM", "TOTAL"] = "RATE_PER_UOM"
+    indicator: str | None = None                 # e.g. SAC.01: A allowance, C charge, N information only
     handling: str | None = None                  # e.g. G72.02 or SAC.12 (method of handling)
     off_invoice_handling: list[str] = ["02"]     # handling codes that reduce the invoice; others (01 bill back) do not
     code_map: dict[str, str]

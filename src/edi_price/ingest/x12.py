@@ -105,6 +105,28 @@ def _date(value: str | None) -> date | None:
     raise X12Error("BAD_DATE", value)
 
 
+# Line warnings that stop the automatic check for that one line (code:line_no:partner code). The PO is kept;
+# a person sees what was sent and decides (rule 10).
+LINE_REVIEW = ("ALLOWANCE_NOT_PER_UNIT", "CHARGE_SENT")
+
+
+def line_review(warnings: list[str], line_no: int) -> list[str]:
+    """Warnings that send this line to a person instead of the price check."""
+    return [w for w in warnings if w.split(":")[0] in LINE_REVIEW and w.split(":")[1] == str(line_no)]
+
+
+def _product(seg: list[str], lm) -> tuple[str, str]:
+    """(qualifier, id) for the configured product type. Partners send the PO1 pairs in varying order
+    (Newegg: VP, UP, MG / VP, MG, UP on the next line), so look for the qualifier among all pairs from the
+    configured position on; if it is not sent, keep the pair at the configured position."""
+    start = int(lm.product_qualifier.split(".")[1])
+    if lm.segment == "PO1":
+        for i in range(start, len(seg) - 1, 2):
+            if seg[i] == lm.product_id_type and seg[i + 1]:
+                return seg[i], seg[i + 1].strip()
+    return _ref(seg, lm.product_qualifier) or "", (_ref(seg, lm.product_id) or "").strip()
+
+
 def validate_envelope(segs: list[list[str]]) -> list[tuple[int, int]]:
     """Check ISA/GS/GE/IEA and every ST/SE pair; return (start, end) indexes of each transaction set."""
     ids = [s[0] for s in segs]
@@ -212,6 +234,7 @@ def _parse_transaction(isa: list[str], gs: list[str], segs: list[list[str]], cfg
     lines: list[ParsedLine] = []
     for s in segs:
         if s[0] == lm.segment:
+            qual, pid = _product(s, lm)
             uom = _ref(s, lm.uom) or ""
             sap_uom = cfg.uom_map.get(uom)
             if sap_uom is None:
@@ -224,13 +247,27 @@ def _parse_transaction(isa: list[str], gs: list[str], segs: list[list[str]], cfg
                 qty=_dec(_ref(s, lm.qty), "qty"), uom_raw=uom, sap_uom=sap_uom,
                 unit_price=None if raw_price is None else _dec(raw_price, "unit price"),
                 price_basis=_ref(s, lm.price_basis) if lm.price_basis else None,
-                product_qualifier=_ref(s, lm.product_qualifier) or "", product_id=_ref(s, lm.product_id) or ""))
+                product_qualifier=qual, product_id=pid))
         elif s[0] == am.segment:
+            kind = (_ref(s, am.indicator) or "A") if am.indicator else "A"
+            code = _ref(s, am.code) or ""
+            if kind == "N":
+                # SAC*N: information only (e.g. Walmart's handling notes); no money moves
+                continue
             if not lines:
                 # order-level allowance (e.g. G72*97*02******-678760): code cannot split it across lines fairly
-                warnings.append(f"HEADER_ALLOWANCE:{_ref(s, am.code) or ''}")
+                warnings.append(f"HEADER_ALLOWANCE:{code}")
                 continue
-            code = _ref(s, am.code) or ""
+            line_no = lines[-1].line_no
+            if kind == "C":
+                # a charge on the line (adds to the price); the waterfall only knows allowances: a person decides
+                warnings.append(f"CHARGE_SENT:{line_no}:{code}")
+                continue
+            if _ref(s, am.rate) is None:
+                # only a total (SAC-05) or a percent (SAC-07) was sent, e.g. Costco "DFI% - 1.00": code does not
+                # turn a total or percent into a per-unit rate on its own
+                warnings.append(f"ALLOWANCE_NOT_PER_UNIT:{line_no}:{code}")
+                continue
             handling = _ref(s, am.handling) if am.handling else None
             cond = am.code_map.get(code)
             if cond is None:

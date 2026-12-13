@@ -58,6 +58,18 @@
           "title": "Amount Type",
           "type": "string"
         },
+        "indicator": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Indicator"
+        },
         "handling": {
           "anyOf": [
             {
@@ -189,7 +201,10 @@
           "enum": [
             "UK",
             "IN",
-            "VN"
+            "VN",
+            "UP",
+            "UA",
+            "EN"
           ],
           "title": "Product Id Type",
           "type": "string"

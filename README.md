@@ -323,13 +323,18 @@ structure with fictional values. What it found:
 - **Partners without prices:** WinCo's published 875 guide says G68-03 is not sent ("PRICING NOT SENT"). Such
   partners cannot be price-checked from EDI at all; their check starts at the SAP billing stage.
 
-### Checked against eight published partner samples
+### Checked against published samples from 17 trading partners
 
 The sample 850s and 875s in eight retailer and distributor guides (Harris Teeter, WinCo, Dot Foods 850 and 875,
 Stater Bros, C&S, UNFI, US Foods) were parsed with configs written from each guide. Four parsed correctly at
 first; two crashed, two were quarantined, and one computed the wrong net. All eight parse now. Fixes: several
 POs per file, blank or repeated line numbers, lines with no price, bill-back allowances kept out of the net,
 repeated ship-to parties escalated, and any unexpected parse error quarantines the file instead of crashing.
+
+A second batch added 14 samples from ten more customers (Albertsons, Target, Fred Meyer, Costco, Walmart.com,
+ShopRite, Aldi, Newegg, D&H, Kohl's). Fixes: item pairs found by qualifier whatever their order, UPC/case-code/EAN
+item types, information-only and charge SAC lines told apart from allowances, and an allowance sent only as a
+total or percent now sends that one line to a person instead of quarantining the whole file.
 Details: [`docs/real-edi-samples.md`](docs/real-edi-samples.md).
 
 ### Phase 2 (agents)

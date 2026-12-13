@@ -51,7 +51,9 @@ Found while building it: the comms view from Phase 0 runs with its owner's right
 bypasses row-level security, so `agent_comms` could have read other customers' approved cases through it.
 The view now filters by the caller's customers explicitly (`tests/test_db.py`).
 
-Run it (after `make up`, `make migrate`, `uv run synthgen --out data --seed 42`):
+Run it (after `make up`, `make migrate`, `uv run synthgen --out data --seed 42`). If another program already
+uses a port (a Postgres installed on Windows on 5432, Airflow on 8080 ...), set `POSTGRES_PORT` /
+`KEYCLOAK_PORT` in `.env` and use the same ports in `DATABASE_URL` and `OIDC_ISSUER`:
 
 ```powershell
 uv run edi-price-load-cases --data data --days 14

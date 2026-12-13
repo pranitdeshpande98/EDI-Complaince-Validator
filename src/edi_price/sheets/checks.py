@@ -167,9 +167,14 @@ class SheetChecker:
         # anomaly model: flag rows far outside the approved history not already flagged
         scores = self.anomaly_scores(draft)
         flagged = {c.row.excel_row for c in out}
+        # a row carried over unchanged from the last approved sheet was already reviewed: do not re-flag it
+        unchanged = {(_key(r), r.valid_from, r.valid_to, tuple(sorted(r.conditions.items())))
+                     for r in (prev.rows if prev else [])}
         if scores and self.feature_stats:
             cut = -self.feature_stats["p01"]
             for r in draft.rows:
+                if (_key(r), r.valid_from, r.valid_to, tuple(sorted(r.conditions.items()))) in unchanged:
+                    continue
                 if r.excel_row not in flagged and scores.get(r.excel_row, 0) > cut + 0.08:
                     out.append(Candidate("ANOMALY", "WARN", r, f"unusual compared with approved history "
                                          f"(score {scores[r.excel_row]})", {"anomaly_score": Decimal(str(scores[r.excel_row]))}))

@@ -62,3 +62,46 @@ def test_handwritten_cases_run_end_to_end(dataset, harness):
     assert rep["accuracy"] >= 0.85            # the scripted baseline; the LLM must beat it
     hw3 = next(r for r in rep["rows"] if r["id"] == "HW-003")
     assert hw3["got"] == "PIPELINE_ESCALATION"  # unknown allowance code is never guessed at
+
+
+def _sheets(dataset, harness):
+    from edi_price.evidence.documents import load_documents
+    from edi_price.ingest.price_sheets import read_price_sheet
+    from edi_price.sheets.checks import SheetChecker
+    out = dataset[0]
+    sheets = [read_price_sheet(p, harness.pipe.codes) for p in sorted((out / "inbox" / "price_sheets").glob("*.xlsx"))]
+    docs, _ = load_documents(out / "documents")
+    return sheets, SheetChecker(harness.pipe.md, docs, sheets)
+
+
+def test_anomaly_not_repeated_on_rows_carried_over_unchanged(dataset, harness):
+    from edi_price.sheets.checks import _key
+    sheets, chk = _sheets(dataset, harness)
+    for s in sheets:
+        prev = chk.previous_approved(s)
+        if prev is None:
+            continue
+        old = {(_key(r), r.valid_from, r.valid_to, tuple(sorted(r.conditions.items()))) for r in prev.rows}
+        for c in chk.check(s):
+            if c.finding_type == "ANOMALY":
+                assert (_key(c.row), c.row.valid_from, c.row.valid_to,
+                        tuple(sorted(c.row.conditions.items()))) not in old
+
+
+def test_sheet_numbers_check_accepts_tool_results_only():
+    import uuid
+    from datetime import date
+
+    from edi_price.agents.sheet_review import unmatched_numbers
+    from edi_price.domain.state import SheetFinding, SheetFindings
+    from edi_price.ingest.price_sheets import PriceSheetRow
+    from edi_price.sheets.checks import Candidate
+    row = PriceSheetRow.model_construct(excel_row=5, customer_id="C1", ship_to_id=None, material="M1",
+                                        conditions={"ZOKG": Decimal("10.00")}, valid_from=date(2026, 1, 1),
+                                        valid_to=date(2026, 12, 31))
+    cand = Candidate("ANOMALY", "WARN", row, "x", {"anomaly_score": Decimal("0.74")})
+    f = SheetFindings(sheet_id=uuid.uuid4(), customer_id="C1", summary="x", findings=[SheetFinding(
+        row_id=uuid.uuid4(), source_row_no=5, finding_type="ANOMALY", severity="WARN", explanation="x",
+        numbers_used={"ZOKG": Decimal("10.00"), "last_ZOKG": Decimal("9.50")}, evidence=[])])
+    assert unmatched_numbers(f, [cand]) == ["last_ZOKG=9.50"]          # not in the candidate, not from a tool
+    assert unmatched_numbers(f, [cand], {Decimal("9.50")}) == []       # returned by price_history

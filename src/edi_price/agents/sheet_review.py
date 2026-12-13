@@ -1,6 +1,7 @@
 """Price-sheet review agent (A1): explains and prioritises the code's candidate findings for one customer."""
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import timedelta
 from decimal import Decimal
@@ -14,6 +15,13 @@ from edi_price.ingest.price_sheets import PriceSheet
 from edi_price.llm.provider import LLMConfig, LLMProvider, load_prompt
 from edi_price.pricing.store import PriceStore, row_id
 from edi_price.sheets.checks import Candidate
+
+NUMBER_IN_TEXT = re.compile(r"(?<![\w.])\d+(?:\.\d+)?")
+
+
+def cents(v) -> Decimal:
+    return Decimal(str(v)).quantize(Decimal("0.01"))
+
 
 SUBMIT_SCHEMA = {
     "type": "object",
@@ -38,11 +46,13 @@ class SheetTools:
     def __init__(self, index: EvidenceIndex, store: PriceStore | None, customer_id: str, sheet: PriceSheet):
         self.index, self.store, self.customer_id, self.sheet = index, store, customer_id, sheet
         self.retrieved: dict[str, EvidenceRef] = {}
+        self.seen_numbers: set[Decimal] = set()      # every number a tool returned, for the numbers check
 
     def _keep(self, hits: list[EvidenceHit]) -> list[dict]:
         out = []
         for h in hits[:8]:
             self.retrieved[str(h.ref.chunk_id)] = h.ref
+            self.seen_numbers |= {cents(x) for x in NUMBER_IN_TEXT.findall(h.content.replace(",", ""))}
             out.append({"chunk_id": str(h.ref.chunk_id), "doc_type": h.ref.doc_type,
                         "effective_from": h.ref.effective_from, "effective_to": h.ref.effective_to,
                         "text": f"<untrusted_document>\n{h.content}\n</untrusted_document>"})
@@ -77,6 +87,8 @@ class SheetTools:
         d = self.sheet.sheet_date
         rows = self.store.history(self.customer_id, ship_to_id or None, material, d - timedelta(days=120),
                                   d + timedelta(days=120))
+        for r in rows:
+            self.seen_numbers |= {cents(v) for v in r.conditions.values()}
         return [{"valid_from": r.valid_from, "valid_to": r.valid_to, "maintained_on": r.maintained_on,
                  "conditions": r.conditions} for r in rows]
 
@@ -91,7 +103,8 @@ def candidate_view(cid: str, c: Candidate) -> dict:
 
 def run_sheet_review(customer_id: str, customer_name: str, sheet: PriceSheet, candidates: list[Candidate],
                      index: EvidenceIndex, store: PriceStore | None, provider: LLMProvider,
-                     cfg: LLMConfig) -> tuple[SheetFindings, RunRecord]:
+                     cfg: LLMConfig, seen_numbers: set[Decimal] | None = None) -> tuple[SheetFindings, RunRecord]:
+    """`seen_numbers`, if given, is filled with every number the tools returned (for `numbers_ok`)."""
     ids = {f"c{i + 1}": c for i, c in enumerate(candidates)}
     tools = SheetTools(index, store, customer_id, sheet)
     system, version = load_prompt("SHEET_REVIEW", cfg.prompt_versions.get("SHEET_REVIEW", "v1"))
@@ -129,12 +142,20 @@ def run_sheet_review(customer_id: str, customer_name: str, sheet: PriceSheet, ca
                             llm_config=cfg, system=system, prompt_version=version, user_message=msg,
                             tools=tools.tools(), submit_name="submit_findings", submit_schema=SUBMIT_SCHEMA,
                             parse=parse)
+    if seen_numbers is not None:
+        seen_numbers |= tools.seen_numbers
     return result, rec
 
 
-def numbers_ok(findings: SheetFindings, candidates: list[Candidate]) -> bool:
-    known = set()
+def unmatched_numbers(findings: SheetFindings, candidates: list[Candidate],
+                      tool_numbers: set[Decimal] = frozenset()) -> list[str]:
+    """Numbers in the findings that appear neither in the candidate data nor in any tool result."""
+    known = set(tool_numbers)
     for c in candidates:
-        known |= {Decimal(str(v)).quantize(Decimal("0.01")) for v in c.row.conditions.values()}
-        known |= {Decimal(str(v)).quantize(Decimal("0.01")) for v in c.numbers.values()}
-    return all(v.quantize(Decimal("0.01")) in known for f in findings.findings for v in f.numbers_used.values())
+        known |= {cents(v) for v in c.row.conditions.values()}
+        known |= {cents(v) for v in c.numbers.values()}
+    return [f"{k}={v}" for f in findings.findings for k, v in f.numbers_used.items() if cents(v) not in known]
+
+
+def numbers_ok(findings: SheetFindings, candidates: list[Candidate], tool_numbers: set[Decimal] = frozenset()) -> bool:
+    return not unmatched_numbers(findings, candidates, tool_numbers)

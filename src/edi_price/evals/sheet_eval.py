@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 
 from edi_price.agents.runtime import AgentFailed
-from edi_price.agents.sheet_review import numbers_ok, run_sheet_review
+from edi_price.agents.sheet_review import run_sheet_review, unmatched_numbers
 from edi_price.config.models import load_condition_types
 from edi_price.evidence.documents import load_documents
 from edi_price.evidence.embeddings import default_embedder
@@ -49,14 +49,18 @@ def evaluate_sheets(data_dir: Path, provider_name: str = "baseline", index: Evid
             by_cust[c.customer_id].append(c)
         kept = []
         for cid, cs in sorted(by_cust.items()):
+            seen: set = set()
             try:
-                res, rec = run_sheet_review(cid, md.names.get(cid, cid), sheet, cs, index, store, provider, cfg)
+                res, rec = run_sheet_review(cid, md.names.get(cid, cid), sheet, cs, index, store, provider, cfg, seen)
             except AgentFailed as e:
                 crashed += 1
                 print(f"  ! {sheet.file_name} {cid}: {e.reason[:120]}")
                 continue
             costs.append(rec.cost_usd or 0)
-            nums.append(numbers_ok(res, cs))
+            bad = unmatched_numbers(res, cs, seen)
+            nums.append(not bad)
+            if bad:
+                print(f"  ? {sheet.file_name} {cid}: numbers not found in candidates or tool results: {bad[:6]}")
             kept += res.findings
             dismissed_anomalies += sum(1 for c in cs if c.finding_type == "ANOMALY") - \
                 sum(1 for f in res.findings if f.finding_type.value == "ANOMALY")

@@ -34,7 +34,7 @@ def _case(harness, want_high: bool | None = None, category: str | None = None):
 
 
 def _deps(harness, case, provider):
-    return Deps(case, harness.index, harness.pipe.store, provider, LLMConfig(), uuid.uuid4())
+    return Deps(case, harness.index, harness.pipe.store, provider, LLMConfig(provider="anthropic"), uuid.uuid4())
 
 
 def test_baseline_end_to_end_on_dev(harness):
@@ -156,3 +156,34 @@ def test_mentioning_another_customer_fails_the_judge(harness):
                                                     [PriceCandidate.model_validate(c) for c in case.candidates])}
     assert checks["no_cross_customer"] is False
     assert Decimal("0") == Decimal("0")
+
+
+def test_numbers_with_dollar_signs_and_units_are_accepted(harness):
+    from edi_price.agents.root_cause import parse_number
+    assert parse_number("a", "$1.20") == Decimal("1.20")
+    assert parse_number("a", "1,234.50") == Decimal("1234.50")
+    assert parse_number("a", "1.20 per CS") == Decimal("1.20")
+    assert parse_number("a", 1.2) == Decimal("1.2")
+    with pytest.raises(ValueError):
+        parse_number("a", "between 1.20 and 2.40")
+    case = _case(harness, want_high=False, category="MISSING_TARIFF")
+
+    def dollars(system, messages, tools):
+        if any(t["name"] == "submit_verdict" for t in tools):
+            return tool_response("submit_verdict", {"verdict": "PASS", "rubric": {"clear": 4, "correct": 4, "actionable": 4}})
+        r = root_cause_script(system, messages, tools)
+        if r.tool_calls[0].name == "submit_diagnosis":
+            args = dict(r.tool_calls[0].input)
+            args["numbers_used"] = {k: f"${v}" for k, v in args["numbers_used"].items()}
+            return tool_response("submit_diagnosis", args)
+        return r
+
+    _, _, out = start(_deps(harness, case, ScriptedProvider(dollars)))
+    assert out["status"] == "READY_FOR_REVIEW"
+
+
+def test_limit_spreads_cases_across_categories():
+    from edi_price.evals.agent_eval import _spread
+    labels = [{"categories": [c]} for c in ["A"] * 5 + ["B"] * 5 + ["C"] * 5] + [{"categories": []}]
+    picked = _spread(labels, 8)
+    assert len(picked) == 8 and {(p["categories"] or ["ESCALATE"])[0] for p in picked} == {"A", "B", "C", "ESCALATE"}

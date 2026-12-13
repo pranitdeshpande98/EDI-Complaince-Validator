@@ -10,6 +10,7 @@ from decimal import Decimal
 
 from edi_price.matching.parties import ResolvedPO
 from edi_price.pipeline.early_warning import LineResult, Pipeline
+from edi_price.pricing.hypotheses import cause_of
 
 
 @dataclass
@@ -75,6 +76,7 @@ def build_case_input(pipe: Pipeline, rpo: ResolvedPO, line: LineResult) -> CaseI
         customer_net=line.customer_net, expected_net=line.expected_net, sap_net=line.sap_net,
         idoc_price=line.idoc_price, raw_line=raw.model_dump(mode="json"),
         waterfall=line.waterfall.model_dump(mode="json") if line.waterfall else None,
-        candidates=[c.model_dump(mode="json") for c in line.candidates], partner_quirks=cfg.quirks,
+        candidates=[{**c.model_dump(mode="json"), "points_to": cause_of(c) if c.matches else []}
+                    for c in line.candidates], partner_quirks=cfg.quirks,
         review_amount_usd=cfg.thresholds.review_amount_usd, min_confidence=cfg.thresholds.min_confidence,
         other_customer_terms=others)

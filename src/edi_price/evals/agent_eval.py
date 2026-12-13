@@ -1,6 +1,8 @@
 """Agent evals (Phase 2 gate) and retrieval evals.
 
     uv run edi-price-eval-agents --data data --split dev --provider anthropic   # needs ANTHROPIC_API_KEY
+    uv run edi-price-eval-agents --data data --split dev --provider openai      # needs OPENAI_API_KEY
+    uv run edi-price-eval-agents --data data --split dev --provider groq        # needs GROQ_API_KEY
     uv run edi-price-eval-agents --data data --split dev --provider baseline    # no model: tools-only baseline
     uv run edi-price-eval-retrieval --data data                                 # no model
 
@@ -52,20 +54,35 @@ class Harness:
         return rpo, line
 
 
-def _provider(name: str) -> LLMProvider:
+def _spread(labels: list[dict], limit: int | None) -> list[dict]:
+    """With --limit, take cases round-robin across categories so a small run covers every cause."""
+    if not limit or limit >= len(labels):
+        return labels
+    groups: dict[str, list[dict]] = defaultdict(list)
+    for lb in labels:
+        groups[lb["categories"][0] if lb["categories"] else "ESCALATE"].append(lb)
+    out: list[dict] = []
+    while len(out) < limit:
+        for k in sorted(groups):
+            if groups[k] and len(out) < limit:
+                out.append(groups[k].pop(0))
+    return out
+
+
+def _provider(name: str, cfg: LLMConfig) -> LLMProvider:
     if name == "baseline":
         from edi_price.agents.baseline import BaselineProvider
         return BaselineProvider()
-    from edi_price.llm.provider import AnthropicProvider
-    return AnthropicProvider()
+    from edi_price.llm.provider import make_provider
+    return make_provider(cfg)
 
 
 def evaluate_agents(data_dir: Path, split: str = "dev", provider_name: str = "baseline", limit: int | None = None,
                     harness: Harness | None = None) -> dict:
     h = harness or Harness(data_dir)
-    cfg = LLMConfig()
-    provider = _provider(provider_name)
-    labels = _jsonl(data_dir / "eval" / f"{split}.jsonl")[: limit or None]
+    cfg = LLMConfig(provider=None if provider_name == "baseline" else provider_name)
+    provider = _provider(provider_name, cfg)
+    labels = _spread(_jsonl(data_dir / "eval" / f"{split}.jsonl"), limit)
     rows, latency, costs = [], [], []
     for lb in labels:
         if lb["should_escalate"]:                       # handled before any agent: deterministic escalation
@@ -81,9 +98,20 @@ def evaluate_agents(data_dir: Path, split: str = "dev", provider_name: str = "ba
             continue
         case = build_case_input(h.pipe, rpo, line)
         t = time.monotonic()
-        _, _, out = start(Deps(case, h.index, h.pipe.store, provider, cfg, uuid.uuid4()))
+        try:
+            _, _, out = start(Deps(case, h.index, h.pipe.store, provider, cfg, uuid.uuid4()))
+        except Exception as e:      # one bad case must not stop the eval: record it and go on
+            latency.append(time.monotonic() - t)
+            rows.append({"case_key": lb["case_key"], "label": lb["categories"], "pred": [], "should_escalate": False,
+                         "escalated": False, "status": "CRASHED", "error": f"{type(e).__name__}: {e}"[:300],
+                         "numbers_ok": False, "citation_ok": False, "action": None,
+                         "expected_action": lb["recommended_action"]})
+            print(f"  ! {lb['case_key']}: {type(e).__name__}: {str(e)[:120]}")
+            continue
         latency.append(time.monotonic() - t)
         q = pending_question(out)
+        shown = f"AWAITING_HUMAN ({(q.get('question') or {}).get('trigger')})" if q else out.get("status")
+        print(f"  {len(rows) + 1:>3}/{len(labels)} {lb['case_key']}: {shown}")
         diag = Diagnosis.model_validate(out["diagnosis"]) if out.get("diagnosis") else None
         verdict = JudgeVerdict.model_validate(out["verdict"]) if out.get("verdict") else None
         cost = sum(r["cost_usd"] or 0 for r in out.get("runs", []))
@@ -195,15 +223,25 @@ def _write(report: dict, data_dir: Path, name: str) -> Path:
 
 def main_agents() -> None:
     import argparse
+
+    from edi_price.llm.provider import load_dotenv
+    load_dotenv()
     ap = argparse.ArgumentParser(description="Run the agent eval")
     ap.add_argument("--data", type=Path, default=Path("data"))
     ap.add_argument("--split", default="dev", choices=["dev", "test"])
-    ap.add_argument("--provider", default="baseline", choices=["baseline", "anthropic"])
+    ap.add_argument("--provider", default="baseline", choices=["baseline", "openai", "anthropic", "groq", "ollama"])
     ap.add_argument("--limit", type=int)
     a = ap.parse_args()
     rep = evaluate_agents(a.data, a.split, a.provider, a.limit)
     path = _write(rep, a.data, f"agents-{a.provider}-{a.split}")
     print(json.dumps({k: v for k, v in rep.items() if k != "rows"}, indent=2, default=str))
+    misses = [r for r in rep["rows"] if r.get("pred") is not None and r["label"]
+              and (r.get("escalated") or set(r.get("pred") or []) != set(r["label"]))]
+    if misses:
+        print(f"\n{len(misses)} cases not decided correctly (label -> prediction / question):")
+        for r in misses[:40]:
+            q = (r.get("question") or {}).get("text", "")
+            print(f"  {r['case_key']}: {r['label']} -> {r.get('pred')} {('| asked: ' + q[:110]) if r.get('escalated') else ''}")
     print(f"full report: {path}")
 
 

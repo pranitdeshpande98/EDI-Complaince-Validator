@@ -17,7 +17,7 @@ or deal that proves the correct price, and asks a reviewer what to do.
 | --- | --- | --- |
 | 0 · Foundation | Repo, Docker Compose, schema + migrations, configs, synthetic data generator, labels, CI | ✅ |
 | 1 · Ingestion and tools | Parsers, matching, calculator, waterfall, hypothesis tester, early warning | ✅ |
-| 2 · Root cause and evidence | Indexing, evidence search, root-cause and judge agents, human-in-the-loop | ✅ built · LLM eval needs `ANTHROPIC_API_KEY` |
+| 2 · Root cause and evidence | Indexing, evidence search, root-cause and judge agents, human-in-the-loop | ✅ built · LLM eval needs an API key |
 | 3–6 | Sheet review, billing check and comms, dashboard, memory, hardening | planned |
 
 ### Phase 2 (agents)
@@ -31,7 +31,9 @@ or deal that proves the correct price, and asks a reviewer what to do.
 - **Guardrails:** per-agent tool allowlist, customer bound from the case, citations limited to retrieved
   chunks, numbers checked against tool output, cross-customer leakage scan, run limits.
 - **Evals:** `make eval-retrieval` (no model), `make eval-baseline` (tools-only scripted agent),
-  `make eval-dev` / `make eval-test` (Anthropic; reported numbers come from `test`).
+  `make eval-dev` / `make eval-test` (OpenAI, default), `make eval-dev-claude` (Anthropic) or
+  `make eval-dev-groq` (Groq); reported numbers come from `test`. Providers and models are set in
+  `config/llm.yaml`.
 
 | Check (seed 7, 6 months) | Result |
 | --- | --- |
@@ -73,9 +75,20 @@ make generate                 # ~6 months of synthetic data into data/ (about 15
 make eval-tools               # score the Phase 1 tools against the labels
 make eval-retrieval           # evidence retrieval recall, no model
 make eval-baseline            # whole agent workflow with the scripted tools-only baseline
-make eval-dev                 # agents on Anthropic (set ANTHROPIC_API_KEY in .env)
+make eval-dev                 # agents on OpenAI (set OPENAI_API_KEY in .env)
+make eval-dev-claude          # agents on Anthropic (ANTHROPIC_API_KEY)
+make eval-dev-groq            # agents on Groq gpt-oss-120b (GROQ_API_KEY)
 make test                     # unit + generator + Phase 1 gate tests
 DATABASE_URL=... make test-db # RLS / role / audit tests against Postgres
+```
+
+**Windows (PowerShell, no `make`):** the CLI reads `.env` itself.
+
+```powershell
+uv sync
+uv run synthgen --out data --seed 42
+uv run edi-price-eval-agents --data data --split dev --provider openai --limit 10
+uv run pytest -q
 ```
 
 ## Synthetic dataset (`make generate`, seed 42)

@@ -4,6 +4,7 @@ Newest first. Each entry: decision, reason.
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-12-13 | The approval screen will list what the comms agent left out of the reviewer's note | The model silently drops non-compliant requests (e.g. a credit offer); the reviewer must know |
 | 2026-12-13 | Billing check flags every over-billed line; the rule score only ranks them (HIGH at $250 expected deduction) | A score threshold would hide real money at risk |
 | 2026-12-13 | Customer deduction rates use only deductions dated before each billing run, smoothed toward 50% | No future data in a score |
 | 2026-12-13 | Block factor is learned from history, not fixed | The generator's factor must not leak into the rules |

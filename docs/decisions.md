@@ -4,6 +4,7 @@ Newest first. Each entry: decision, reason.
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-12-13 | A line allowance sent only as a total becomes total ÷ line quantity (4 decimals); a percent-only allowance still goes to a person; order-level totals still escalate the PO | Our customers send line totals but never percent allowances; splitting an order-level total across lines is not agreed |
 | 2026-12-13 | Store-distribution orders (`SDQ`) are priced at the DC ship-to in `N1*ST`; lines are not split by store | Freight (ZOKF) differs by location, but deliveries go to the DC; the store split is only the retailer's own distribution |
 | 2026-12-13 | Real-sample batch 2: an allowance sent only as a total or percent, or a charge on a line, sends that one line to a person instead of quarantining the file or turning it into a rate in code; `SAC*N` lines are skipped; item pairs are found by qualifier | Costco's sample was quarantined whole for one allowance; turning a total or percent into a per-unit amount is a business rule to agree with Sales first (rule 10) |
 | 2026-12-13 | Dashboard polish before 6c: kept the existing identity (navy sidebar, Public Sans, blue and red accents, the price bar) and fixed layout and flow: drawer menu below 1024 px, tables as cards on phones, paging and sorting in the browser (lists are capped at 500), placeholders, toasts, no browser dialogs | Reviewers also work from tablets and phones; a 400-row page was unusable; a redesign would have cost more than it gave |

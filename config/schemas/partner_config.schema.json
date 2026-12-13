@@ -70,6 +70,25 @@
           "default": null,
           "title": "Indicator"
         },
+        "total": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Total"
+        },
+        "total_decimals": {
+          "default": 2,
+          "maximum": 4,
+          "minimum": 0,
+          "title": "Total Decimals",
+          "type": "integer"
+        },
         "handling": {
           "anyOf": [
             {

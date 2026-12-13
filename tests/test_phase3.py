@@ -59,7 +59,7 @@ def test_accepted_outcomes():
 def test_handwritten_cases_run_end_to_end(dataset, harness):
     rep = evaluate_handwritten(dataset[0], "baseline", harness=harness)
     assert rep["cases"] == 20 and not [r for r in rep["rows"] if r.get("status") == "NO_BASE_LINE"]
-    assert rep["accuracy"] >= 0.85            # the scripted baseline; the LLM must beat it
+    assert rep["accuracy"] >= 0.95            # the scripted baseline; the LLM must match it
     hw3 = next(r for r in rep["rows"] if r["id"] == "HW-003")
     assert hw3["got"] == "PIPELINE_ESCALATION"  # unknown allowance code is never guessed at
 
@@ -105,3 +105,12 @@ def test_sheet_numbers_check_accepts_tool_results_only():
         numbers_used={"ZOKG": Decimal("10.00"), "last_ZOKG": Decimal("9.50")}, evidence=[])])
     assert unmatched_numbers(f, [cand]) == ["last_ZOKG=9.50"]          # not in the candidate, not from a tool
     assert unmatched_numbers(f, [cand], {Decimal("9.50")}) == []       # returned by price_history
+
+
+def test_tester_finds_two_missing_allowances_and_near_matches(dataset, harness):
+    """HW-001 (tariff missing plus one cent) and HW-002 (two allowances not taken). Development cases since
+    2026-12-12: the tester was changed after the held-out run missed them."""
+    rep = evaluate_handwritten(dataset[0], "baseline", harness=harness)
+    got = {r["id"]: r["got"] for r in rep["rows"]}
+    assert got["HW-001"] == "MISSING_TARIFF"
+    assert got["HW-002"] == "EXPIRED_OR_MISSING_ALLOWANCE"

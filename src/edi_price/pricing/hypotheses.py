@@ -7,6 +7,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
+from itertools import combinations
 
 from edi_price.domain.tools import PriceCandidate
 from edi_price.ingest.price_sheets import PriceSheetRow
@@ -130,6 +131,10 @@ def test_price_hypotheses(ctx: LineContext, store: PriceStore, calc: Calculator)
                     add("COMBINED", expected + ln.amount - zokt,
                         causes=["EXPIRED_OR_MISSING_ALLOWANCE", "MISSING_TARIFF"], condition=code,
                         amount=str(ln.amount), ZOKT=str(zokt))
+        applied = [code for code in ALLOWANCES if cond[code].applied and cond[code].amount > 0]
+        for a, b in combinations(applied, 2):           # two allowances not taken at once
+            add("COMBINED", expected + cond[a].amount + cond[b].amount, causes=["EXPIRED_OR_MISSING_ALLOWANCE"],
+                conditions=[a, b], amounts=[str(cond[a].amount), str(cond[b].amount)])
         f340 = cond["F340"]
         if not ctx.pickup and f340.amount > 0:
             add("PICKUP_ALLOWANCE_ON_DELIVERED", expected - f340.amount, amount=str(f340.amount),
@@ -148,6 +153,13 @@ def test_price_hypotheses(ctx: LineContext, store: PriceStore, calc: Calculator)
                     previous_valid_from=prev.valid_from.isoformat(),
                     previous_valid_to=prev.valid_to.isoformat(), row_maintained_on=ctx.row.maintained_on.isoformat(),
                     maintained_after_order=ctx.row.maintained_on > ctx.order_received_on)
+        if not any(c.matches for c in out):
+            # nothing reproduces the price exactly: accept a hypothesis that is off by no more than the rounding
+            # tolerance (the same tolerance that calls a line clean), and say so
+            for c in out:
+                if c.hypothesis != "EXACT_MATCH" and abs(c.delta_to_customer) <= ctx.tolerance:
+                    c.matches = True
+                    c.detail = {**c.detail, "within_rounding": str(c.delta_to_customer)}
         if not any(c.matches for c in out):
             out.append(PriceCandidate(hypothesis="NO_EXPLANATION", matches=True, implied_net=expected,
                                       delta_to_customer=diff, detail={}))

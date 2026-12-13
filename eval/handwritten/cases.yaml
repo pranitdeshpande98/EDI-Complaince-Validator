@@ -1,4 +1,4 @@
-# Hand-written held-out cases (never used for prompt tuning).
+# Hand-written cases. Held out (never used for tuning) unless marked `split: dev`.
 #
 # STATUS: draft written by Claude from common EDI pricing situations. Pranit to review, edit and add cases
 # from real patterns seen at work (values changed). Set `author:` to who wrote or approved each case.
@@ -17,6 +17,7 @@
 
 cases:
   - id: HW-001
+    split: dev                 # tester changed after the held-out run missed it (2026-12-12)
     title: Missing tariff plus one cent of rounding
     author: draft-claude
     needs: {tariff: true}
@@ -25,6 +26,7 @@ cases:
     why: No hypothesis matches exactly; a person would still call this the missing tariff.
 
   - id: HW-002
+    split: dev                 # tester changed after the held-out run missed it (2026-12-12)
     title: Two allowances not taken (C310 and D240)
     author: draft-claude
     needs: {c310: true, d240: true}

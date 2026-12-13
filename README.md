@@ -45,9 +45,11 @@ or deal that proves the correct price, and asks a reviewer what to do.
 
 What the hand-written run showed (the cases were never used to tune prompts):
 
-- **HW-001** (missing tariff plus one cent) and **HW-002** (two allowances not taken) are real gaps. No
-  hypothesis matches exactly, and the agent called both customer errors instead of naming the cause or
-  asking. The tester checks one allowance at a time and needs an exact match.
+- **HW-001** (missing tariff plus one cent) and **HW-002** (two allowances not taken) were real gaps: no
+  hypothesis matched exactly, and the agent called both customer errors. The tester now checks every pair of
+  allowances and, when nothing matches exactly, accepts a hypothesis within the 1-cent rounding tolerance
+  (marked `within_rounding`). Because the tester changed after this run, both are now **development** cases
+  (`split: dev`); the eval reports held-out accuracy on the other 18 separately.
 - **HW-009** was a harness bug. The base line was ordered in eaches, but the case formula wrote a case price
   into it. Base lines must now be ordered in the sheet's price UOM.
 - **HW-007** escalated correctly. On that line the blank-ship-to price happened to equal the "D240 not
@@ -56,6 +58,12 @@ What the hand-written run showed (the cases were never used to tune prompts):
   closely. After the two harness fixes, the baseline scores 18 / 20 on seed 42.
 
 Fixes after the run:
+
+- Tester: two-allowance combinations and 1-cent near-matches (code-only baseline: 20/20 hand-written, dev 99.3%,
+  test 100%). Customer-error coverage moves from 99.93% to 99.73%: a few random wrong prices land within a cent
+  of a real cause, which a reviewer would also find ambiguous.
+- Agent eval: a Cleo-mapping case on a superseded PO version is no longer scored (same rule as the tools eval;
+  SAP's blocked line belongs to the newest version). One dev case is affected; your earlier runs counted it.
 
 - The sheet numbers check only accepted numbers from the candidate rows, so numbers the agent took from price
   history or documents counted as unmatched (reported 38%). It now accepts any number a tool returned and

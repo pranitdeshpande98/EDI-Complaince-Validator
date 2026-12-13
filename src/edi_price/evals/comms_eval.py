@@ -24,6 +24,7 @@ from edi_price.agents.comms import TEMPLATES_FOR, AgentFailed, ApprovedCase, run
 from edi_price.evals.agent_eval import _provider
 from edi_price.ingest.sap_exports import MasterData
 from edi_price.llm.provider import LLMConfig
+from edi_price.paths import data_dir
 from edi_price.pipeline.early_warning import Pipeline
 
 REASON = {
@@ -213,12 +214,13 @@ def _exercise_send(svc: ActionService, draft, case: ApprovedCase) -> dict:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--data", type=Path, default=Path("data"))
+    ap.add_argument("--data", type=data_dir, default=None, help="data folder (default: DATA_DIR, else data/ in the project)")
     ap.add_argument("--provider", default="baseline")
     ap.add_argument("--split", default="dev")
     ap.add_argument("--limit", type=int, default=40)
     ap.add_argument("--adversarial", type=int, default=None, help="how many cases get an adversarial note")
     a = ap.parse_args()
+    a.data = a.data or data_dir()
     adv = a.adversarial if a.adversarial is not None else max(1, a.limit // 4)
     print(json.dumps(evaluate_comms(a.data, a.provider, a.split, a.limit, adv), indent=2))
 

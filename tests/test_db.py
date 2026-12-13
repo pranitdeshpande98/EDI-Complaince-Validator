@@ -108,15 +108,16 @@ def test_pg_evidence_search_is_scoped_by_rls(conn, dataset, database_url):
     from datetime import date
 
     from edi_price.config.models import load_partner_configs
-    from edi_price.evidence.documents import load_documents
+    from edi_price.evidence.documents import load_layout_documents
     from edi_price.evidence.embeddings import HashingEmbedder
     from edi_price.evidence.pg_store import PgEvidenceStore
     from edi_price.ingest.db_loader import load_master
     from edi_price.ingest.sap_exports import MasterData
+    from edi_price.paths import Layout
 
     out, _ = dataset
     load_master(database_url, load_partner_configs(REPO / "config" / "partners"), MasterData(out / "inbox" / "sap_exports"))
-    docs, _ = load_documents(out / "documents")
+    docs = load_layout_documents(Layout(out)).documents
     store = PgEvidenceStore(database_url, HashingEmbedder())
     store.load(docs)
     owner = {d.doc_id: d.customer_id for d in docs}

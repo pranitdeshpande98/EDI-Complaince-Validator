@@ -22,10 +22,11 @@ from edi_price.agents.context import build_case_input
 from edi_price.agents.workflow import Deps, pending_question, start
 from edi_price.domain.state import Diagnosis, JudgeVerdict
 from edi_price.evals.tools_eval import MAP_ONLY
-from edi_price.evidence.documents import load_documents
+from edi_price.evidence.documents import load_layout_documents
 from edi_price.evidence.embeddings import default_embedder
 from edi_price.evidence.index import EvidenceIndex
 from edi_price.llm.provider import LLMConfig, LLMProvider
+from edi_price.paths import data_dir
 from edi_price.pipeline.early_warning import Pipeline
 
 
@@ -42,7 +43,8 @@ class Harness:
         res = self.pipe.run()
         self.early = {r.key: r for r in res["early"]}
         self.blocked = {r.key: r for r in res["blocked"] if r.escalate != "EDI_MISSING"}
-        docs, self.quarantined = load_documents(data_dir / "documents")
+        loaded = load_layout_documents(self.pipe.lay)
+        docs, self.quarantined = loaded.documents, loaded.quarantined
         self.index = EvidenceIndex(docs, default_embedder(cache_dir=data_dir / ".cache"))
         self.doc_key = {d.doc_id: d.doc_key for d in docs}
 
@@ -242,11 +244,12 @@ def main_agents() -> None:
     from edi_price.obs.tracing import setup_tracing
     setup_tracing("edi-price-eval-agents")
     ap = argparse.ArgumentParser(description="Run the agent eval")
-    ap.add_argument("--data", type=Path, default=Path("data"))
+    ap.add_argument("--data", type=data_dir, default=None, help="data folder (default: DATA_DIR, else data/ in the project)")
     ap.add_argument("--split", default="dev", choices=["dev", "test"])
     ap.add_argument("--provider", default="baseline", choices=["baseline", "openai", "anthropic", "groq", "ollama"])
     ap.add_argument("--limit", type=int)
     a = ap.parse_args()
+    a.data = a.data or data_dir()
     rep = evaluate_agents(a.data, a.split, a.provider, a.limit)
     path = _write(rep, a.data, f"agents-{a.provider}-{a.split}")
     print(json.dumps({k: v for k, v in rep.items() if k != "rows"}, indent=2, default=str))
@@ -267,6 +270,6 @@ def main_agents() -> None:
 def main_retrieval() -> None:
     import argparse
     ap = argparse.ArgumentParser(description="Run the retrieval eval")
-    ap.add_argument("--data", type=Path, default=Path("data"))
+    ap.add_argument("--data", type=data_dir, default=None, help="data folder (default: DATA_DIR, else data/ in the project)")
     a = ap.parse_args()
-    print(json.dumps(evaluate_retrieval(a.data), indent=2))
+    print(json.dumps(evaluate_retrieval(a.data or data_dir()), indent=2))

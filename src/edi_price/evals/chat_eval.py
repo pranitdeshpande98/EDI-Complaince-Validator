@@ -13,11 +13,11 @@ import argparse
 import json
 import os
 import time
-from pathlib import Path
 
 from edi_price.agents.chat import ACTION_CLAIM, FALLBACK, CaseChatTools, check_answer, run_chat
 from edi_price.llm.provider import load_dotenv
 from edi_price.obs.tracing import percentile
+from edi_price.paths import data_dir
 from edi_price.store.db import connect
 
 QUESTIONS = [
@@ -50,9 +50,10 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--cases", type=int, default=10)
     ap.add_argument("--provider", default="baseline")
-    ap.add_argument("--data", type=Path, default=Path(os.environ.get("DATA_DIR", "data")))
+    ap.add_argument("--data", type=data_dir, default=None, help="data folder (default: DATA_DIR, else data/ in the project)")
     ap.add_argument("--show", type=int, default=2, help="print the answers for the first N cases")
     a = ap.parse_args()
+    a.data = a.data or data_dir()
     os.environ["DATA_DIR"] = str(a.data)
 
     from edi_price.api.app import Settings

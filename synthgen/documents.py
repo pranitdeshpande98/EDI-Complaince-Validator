@@ -21,9 +21,9 @@ def _doc(path: Path, meta: dict, body: str) -> None:
 
 
 def write_documents(master: Master, book: PriceBook, out: Path) -> list[str]:
-    root = out / "documents"
+    root = out / "customers"                     # customers/<SAP customer no>/documents/...
     keys: list[str] = []
-    common = root / "_common"
+    common = out / "common" / "documents"
 
     _doc(common / "pricing_policy.md",
          {"doc_key": "DOC-POLICY", "doc_type": "POLICY", "customer_id": None, "effective_from": "2026-01-01"},
@@ -58,7 +58,7 @@ below, for all customers. The surcharge reflects tariffs on imported ingredients
     for cid in sorted(master.customers):
         c = master.customers[cid]
         cfg = master.partners[c.partner_id]
-        folder = root / c.slug
+        folder = root / cid / "documents"
         f340 = (f"- **F340 customer pick-up allowance:** ${c.f340:.2f} per case, applies **only to customer "
                 f"pick-up orders**. Pick-up orders carry no freight (ZOKF).") if c.f340 else \
             "- No customer pick-up program: F340 does not apply."
@@ -118,7 +118,7 @@ below, for all customers. The surcharge reflects tariffs on imported ingredients
                 if s.freight_override is not None and s.ship_to_id in ev.amounts:
                     rows.append(f"| {s.ship_to_id} {s.name} | ${s.freight_override:.2f} | "
                                 f"${s.freight_override + ev.amounts[s.ship_to_id]:.2f} |")
-            _doc(root / c.slug / "agreements" / f"freight_change_{ev.valid_from.isoformat()}.md",
+            _doc(root / cid / "documents" / "agreements" / f"freight_change_{ev.valid_from.isoformat()}.md",
                  {"doc_key": f"DOC-FREIGHT-CHANGE-{cid}", "doc_type": "FREIGHT_TABLE", "customer_id": cid,
                   "effective_from": ev.valid_from.isoformat(), "published_on": ev.maintained_on.isoformat()},
                  f"""# Freight rate change — {c.name}
@@ -137,7 +137,7 @@ earlier freight table from that date.
             c = master.customers[cid]
             rows = "\n".join(f"| {m} | {master.materials[m].description} | ${a:.2f} |"
                              for m, a in sorted(ev.amounts.items()))
-            _doc(root / c.slug / "deals" / f"deal_{ev.kind}_{ev.valid_from.isoformat()}_{ev.key[-1]}.md",
+            _doc(root / cid / "documents" / "deals" / f"deal_{ev.kind}_{ev.valid_from.isoformat()}_{ev.key[-1]}.md",
                  {"doc_key": ev.key, "doc_type": "DEAL_LETTER", "customer_id": cid,
                   "effective_from": ev.valid_from.isoformat(), "effective_to": ev.valid_to.isoformat()},
                  f"""# Deal letter — {c.name}
@@ -158,7 +158,7 @@ After the end date the allowance no longer applies.""")
                 c = master.customers[cid]
                 if not set(ev.amounts) & set(c.assortment):
                     continue
-                _doc(root / c.slug / "deals" / f"price_change_{ev.valid_from.isoformat()}.md",
+                _doc(root / cid / "documents" / "deals" / f"price_change_{ev.valid_from.isoformat()}.md",
                      {"doc_key": ev.key, "doc_type": "PRICE_CHANGE_LETTER", "customer_id": cid,
                       "effective_from": ev.valid_from.isoformat(), "sent_on": ev.maintained_on.isoformat()},
                      f"""# Price change notice — {c.name}

@@ -16,10 +16,10 @@ import os
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from pathlib import Path
 
 from edi_price.actions.service import Mailer, default_mailer
 from edi_price.obs.tracing import span
+from edi_price.paths import data_dir
 from edi_price.store import audit
 from edi_price.store.db import connect, scoped
 
@@ -109,6 +109,12 @@ def collect(conn, p: Person) -> list[Section]:
                                 f"SELECT {CASE_COLS} FROM {CASE_JOIN} WHERE c.case_type = 'BILLING_CHECK' "
                                 f"AND c.status NOT IN ('CLOSED','SUPERSEDED')", (),
                                 lambda r: "SAP would invoice above the customer's price", by_money=True))
+        if p.roles & {"EDI_IT", "ADMIN"}:
+            out.append(_section(cur, "files", "Files waiting for your decision",
+                                "SELECT NULL::uuid AS case_id, coalesce(partner_name, 'Unknown sender') AS customer, "
+                                "po_number AS po, 0::numeric AS usd, NULL::date AS ship, reason, file_name "
+                                "FROM ops.file_issues WHERE status = 'OPEN'", (),
+                                lambda r: f"{r['reason']} ({r['file_name']})"))
         if "WRITE_MEMORY" in can:
             out.append(_section(cur, "memory", "Lessons waiting for approval",
                                 "SELECT m.source_case_id AS case_id, cu.name AS customer, NULL::text AS po, "
@@ -158,6 +164,8 @@ def render(p: Person, sections: list[Section], dashboard: str, today: date) -> t
             lines += [f"  - {head}" + (f": {', '.join(tail)}" if tail else ""), f"    {note}"]
             if it.case_id:
                 lines.append(f"    {dashboard}/cases/{it.case_id}")
+            elif s.key == "files":
+                lines.append(f"    {dashboard}/files")
         lines.append("")
     n = len(p.customers)
     lines += [f"Open the dashboard: {dashboard}/", "",
@@ -218,7 +226,7 @@ def main() -> None:
     a = ap.parse_args()
     conn = connect()
     try:
-        res = run_digest(conn, default_mailer(Path(os.environ.get("DATA_DIR", "data"))), today=a.date,
+        res = run_digest(conn, default_mailer(data_dir()), today=a.date,
                          dashboard=a.dashboard, only_email=a.user, dry_run=a.dry_run)
     finally:
         conn.close()

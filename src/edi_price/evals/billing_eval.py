@@ -14,6 +14,7 @@ from pathlib import Path
 
 from edi_price.billing.check import BillingChecker
 from edi_price.billing.ml import dollar_capture, train
+from edi_price.paths import data_dir
 from edi_price.pipeline.early_warning import Pipeline
 
 
@@ -74,8 +75,9 @@ def evaluate_billing(data_dir: Path, model_dir: Path | None = None) -> dict:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--data", type=Path, default=Path("data"))
+    ap.add_argument("--data", type=data_dir, default=None, help="data folder (default: DATA_DIR, else data/ in the project)")
     a = ap.parse_args()
+    a.data = a.data or data_dir()
     print(json.dumps(evaluate_billing(a.data), indent=2))
 
 

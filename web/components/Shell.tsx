@@ -43,13 +43,24 @@ function Frame({ children }: { children: ReactNode }) {
   const path = usePathname();
   const [me, setMe] = useState<Me | null>(null);
   const [waiting, setWaiting] = useState<number | null>(null);
+  const [files, setFiles] = useState<number | null>(null);
+  const handlesFiles = !!me?.roles.some((r) => r === "EDI_IT" || r === "ADMIN");
   useEffect(() => {
     api<Me>("/api/me").then(setMe).catch(() => setMe(null));
     api<unknown[]>("/api/queue").then((q) => setWaiting(q.length)).catch(() => setWaiting(null));
   }, [path]);
+  useEffect(() => {
+    if (!handlesFiles) return;
+    const count = () => api<{ status: string }[]>("/api/files/issues?state=open")
+      .then((f) => setFiles(f.filter((x) => x.status === "OPEN").length)).catch(() => setFiles(null));
+    count();
+    window.addEventListener("files-changed", count);
+    return () => window.removeEventListener("files-changed", count);
+  }, [path, handlesFiles]);
   const links: [string, string, number | null][] = [
     ["/", "Needs your input", waiting], ["/cases", "Cases", null], ["/billing", "Before billing", null],
-    ["/memory", "What we learned", null],
+    ["/memory", "What we learned", null], ...(handlesFiles ? [["/files", "Files to decide", files] as
+      [string, string, number | null]] : []),
   ];
   const current = (href: string) => (href === "/" ? path === "/" : path.startsWith(href));
   return (

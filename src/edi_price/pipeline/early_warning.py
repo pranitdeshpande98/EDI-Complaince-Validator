@@ -13,10 +13,12 @@ from edi_price.config.models import load_condition_types, load_partner_configs
 from edi_price.domain.state import Waterfall
 from edi_price.domain.tools import PriceCandidate
 from edi_price.ingest.registry import FileRegistry
+from edi_price.ingest.router import FileIssue, Router
 from edi_price.ingest.sap_exports import BlockedLine, MasterData, read_blocked
 from edi_price.ingest.x12 import X12Error, parse_interchange
 from edi_price.matching.parties import ResolvedPO, resolve_po
 from edi_price.matching.sap_match import BlockedMatch, index_pos, match_blocked
+from edi_price.paths import Layout
 from edi_price.pricing.calculator import CENT, Calculator, UomConverter, customer_net
 from edi_price.pricing.hypotheses import LineContext, test_price_hypotheses
 from edi_price.pricing.store import PriceStore
@@ -49,15 +51,19 @@ class LineResult:
 class Pipeline:
     def __init__(self, data_dir: Path, config_dir: Path = REPO / "config", tolerance: Decimal = CENT):
         self.data = data_dir
+        self.lay = Layout(data_dir).check()
         self.partners = load_partner_configs(config_dir / "partners")
         types = load_condition_types(config_dir / "condition_types.yaml").condition_types
         self.codes = [t.code for t in types]
         self.calc = Calculator(types)
-        self.md = MasterData(data_dir / "inbox" / "sap_exports")
+        self.md = MasterData(self.lay.sap_exports)
         self.conv = UomConverter(self.md)
-        self.store = PriceStore.from_folder(data_dir / "inbox" / "price_sheets", self.codes)
+        self.store = PriceStore.from_folder(self.lay.price_sheets, self.codes)
         self.tolerance = tolerance
         self.registry = FileRegistry()
+        self.router = Router(self.lay, self.partners, self.md)
+        self.routing = None                       # what this run's routing did (RouteResult)
+        self.issues: list[FileIssue] = []         # files a person must decide on, raised by this run
         self.quarantined: list[tuple[str, str]] = []
         self.pos: list[ResolvedPO] = []
         self.versions: dict[int, int] = {}       # id(ResolvedPO) -> version
@@ -65,19 +71,35 @@ class Pipeline:
 
     # ---------------------------------------------------------------- ingest
     def ingest_edi(self) -> list[ResolvedPO]:
-        for f in sorted((self.data / "inbox" / "edi").glob("*.x12")):
-            rec = self.registry.register(f, "EDI")
-            if rec.status == "DUPLICATE":
-                continue
-            try:
-                parsed_pos = parse_interchange(f.read_text(encoding="ascii", errors="replace"), self.partners)
-            except X12Error as e:
-                rec.status, rec.error = "QUARANTINED", str(e)
-                self.quarantined.append((f.name, e.code))
-                continue
-            rec.status = "PARSED"
-            for parsed in parsed_pos:                  # one file can carry several purchase orders
-                self.pos.append(resolve_po(parsed, self.partners[parsed.partner_id], self.md))
+        """Route what is in landing/, then read every customer's EDI folder. A file whose purchase orders do
+        not belong to the folder's customer is taken out and raised for a person; nothing is read twice."""
+        self.routing = self.router.route_landing()
+        self.issues += self.routing.issues
+        assigned = self.router.assignments()
+        for cid in self.lay.customer_ids():
+            for f in sorted(self.lay.customer_edi(cid).rglob("*.x12")):
+                rec = self.registry.register(f, "EDI")
+                if rec.status == "DUPLICATE":
+                    continue
+                try:
+                    parsed_pos = parse_interchange(f.read_text(encoding="ascii", errors="replace"), self.partners)
+                except X12Error as e:
+                    rec.status, rec.error = "QUARANTINED", str(e)
+                    self.issues.append(self.router.quarantine_routed(f, cid, None, "", "", reason=("PARSE_ERROR",
+                                                                                                    e.detail)))
+                    continue
+                a = assigned.get(f.name)
+                resolved = [resolve_po(p, self.partners[p.partner_id], self.md, a["customer_id"] if a else None)
+                            for p in parsed_pos]
+                wrong = next((r for r in resolved if r.customer_id != cid), None)
+                if wrong is not None:
+                    rec.status, rec.error = "QUARANTINED", "WRONG_CUSTOMER_FOLDER"
+                    self.issues.append(self.router.quarantine_routed(f, cid, wrong.customer_id, wrong.parsed.partner_id,
+                                                                     wrong.parsed.po_number))
+                    continue
+                rec.status = "PARSED"
+                self.pos += resolved
+        self.quarantined = [(i.file_name, i.reason_code) for i in self.issues]
         seen: dict[tuple, int] = {}
         for p in sorted(self.pos, key=lambda p: p.parsed.interchange_at):
             k = (p.customer_id or p.parsed.bill_to_duns, p.parsed.po_number)

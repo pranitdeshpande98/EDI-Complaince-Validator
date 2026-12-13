@@ -1,4 +1,4 @@
-.PHONY: setup up up-llm down migrate load-cases api generate generate-small eval-billing eval-comms eval-tools eval-retrieval eval-baseline eval-dev eval-test eval-dev-claude eval-dev-groq test test-db lint fmt clean-data
+.PHONY: setup up up-llm down migrate route load-cases api generate generate-small eval-billing eval-comms eval-tools eval-retrieval eval-baseline eval-dev eval-test eval-dev-claude eval-dev-groq test test-db lint fmt clean-data
 
 setup:
 	uv sync
@@ -13,7 +13,10 @@ down:
 	docker compose down
 
 migrate:
-	uv run alembic upgrade head
+	uv run edi-price-migrate
+
+route:
+	uv run edi-price-route
 
 generate:
 	uv run synthgen --out data --seed 42

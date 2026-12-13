@@ -23,14 +23,15 @@ def test_sheet_review_catches_every_seeded_error(dataset, harness):
 def test_sheet_agent_cannot_dismiss_code_findings(dataset, harness):
     from edi_price.agents.runtime import AgentFailed
     from edi_price.agents.sheet_review import run_sheet_review
-    from edi_price.evidence.documents import load_documents
+    from edi_price.evidence.documents import load_layout_documents
     from edi_price.ingest.price_sheets import read_price_sheet
     from edi_price.llm.provider import LLMConfig, ScriptedProvider, tool_response
+    from edi_price.paths import Layout
     from edi_price.sheets.checks import SheetChecker
     out = dataset[0]
     codes = harness.pipe.codes
     sheets = [read_price_sheet(p, codes) for p in sorted((out / "inbox" / "price_sheets").glob("*.xlsx"))]
-    docs, _ = load_documents(out / "documents")
+    docs = load_layout_documents(Layout(out)).documents
     chk = SheetChecker(harness.pipe.md, docs, sheets)
     draft = next(s for s in sheets if s.is_draft)
     cands = [c for c in chk.check(draft) if c.severity == "HIGH"][:1]
@@ -65,12 +66,13 @@ def test_handwritten_cases_run_end_to_end(dataset, harness):
 
 
 def _sheets(dataset, harness):
-    from edi_price.evidence.documents import load_documents
+    from edi_price.evidence.documents import load_layout_documents
     from edi_price.ingest.price_sheets import read_price_sheet
+    from edi_price.paths import Layout
     from edi_price.sheets.checks import SheetChecker
     out = dataset[0]
     sheets = [read_price_sheet(p, harness.pipe.codes) for p in sorted((out / "inbox" / "price_sheets").glob("*.xlsx"))]
-    docs, _ = load_documents(out / "documents")
+    docs = load_layout_documents(Layout(out)).documents
     return sheets, SheetChecker(harness.pipe.md, docs, sheets)
 
 

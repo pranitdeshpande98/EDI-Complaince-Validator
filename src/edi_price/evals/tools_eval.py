@@ -9,6 +9,7 @@ from collections import defaultdict
 from decimal import Decimal
 from pathlib import Path
 
+from edi_price.paths import data_dir
 from edi_price.pipeline.early_warning import LineResult, Pipeline
 from edi_price.pricing.hypotheses import cause_of
 
@@ -107,8 +108,9 @@ def _default(o):
 def main() -> None:
     import argparse
     ap = argparse.ArgumentParser(description="Score Phase 1 tools against generated labels")
-    ap.add_argument("--data", type=Path, default=Path("data"))
+    ap.add_argument("--data", type=data_dir, default=None, help="data folder (default: DATA_DIR, else data/ in the project)")
     a = ap.parse_args()
+    a.data = a.data or data_dir()
     print(json.dumps(evaluate(a.data), indent=2, default=_default))
 
 

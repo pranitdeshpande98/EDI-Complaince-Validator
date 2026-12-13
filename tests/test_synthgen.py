@@ -34,9 +34,19 @@ def _csv_rows(folder: Path, prefix: str) -> list[dict]:
     return rows
 
 
+def _edi_files(out, placeable_only: bool = True):
+    """The generated interchanges: still in landing/, or archived untouched once a pipeline routed them.
+    placeable_only leaves out the files generated on purpose for a person to decide (routing_labels.jsonl)."""
+    files = sorted([*(out / "landing").glob("*.x12"), *(out / "archive").glob("[0-9]*/*/*.x12")])
+    if not placeable_only:
+        return files
+    odd = {lb["file"] for lb in _jsonl(out / "labels" / "routing_labels.jsonl")}
+    return [f for f in files if f.name.split("_", 1)[-1] not in odd and f.name not in odd]
+
+
 def test_x12_envelopes_are_valid(dataset):
     out, _ = dataset
-    files = sorted((out / "inbox" / "edi").glob("*.x12"))
+    files = _edi_files(out)
     assert files
     for f in files:
         raw = f.read_text()
@@ -62,7 +72,7 @@ def test_parties_and_items_trace_to_master_data(dataset):
                if lb.get("escalation_trigger") == "UNKNOWN_PARTY"}
     unpriced = {(lb["po_number"], lb["line_no"]) for lb in _jsonl(out / "labels" / "labels.jsonl")
                 if lb.get("escalation_trigger") == "NO_PRICE_ROW"}
-    for f in sorted((out / "inbox" / "edi").glob("*.x12")):
+    for f in _edi_files(out):
         segs = _segments(f.read_text())
         n1 = {s[1]: s[4] for s in segs if s[0] == "N1"}
         assert (n1["BT"], "BT") in edpar
@@ -112,7 +122,7 @@ def test_every_blocked_export_line_has_a_label(dataset):
 def test_evidence_documents_exist(dataset):
     out, _ = dataset
     keys = set()
-    for f in (out / "documents").rglob("*.md"):
+    for f in [*(out / "common" / "documents").rglob("*.md"), *(out / "customers").rglob("*.md")]:
         head = f.read_text().split("---")[1]
         keys |= {ln.split(": ", 1)[1] for ln in head.splitlines() if ln.startswith("doc_key: ")}
     for lb in _jsonl(out / "labels" / "labels.jsonl"):
@@ -177,7 +187,7 @@ def test_same_seed_same_output(tmp_path):
 def test_doc_types_cover_partners(dataset):
     out, _ = dataset
     first_lines = Counter()
-    for f in (out / "inbox" / "edi").glob("*.x12"):
+    for f in _edi_files(out):
         first_lines[_segments(f.read_text())[2][1]] += 1
     assert set(first_lines) == {"850", "875"}
     assert len(PARTNERS) == 8

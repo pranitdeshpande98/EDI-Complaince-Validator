@@ -23,7 +23,46 @@ or deal that proves the correct price, and asks a reviewer what to do.
 | 5a · API, auth and memory | FastAPI over Postgres, Keycloak, approvals, checkpointer, memory, audit, metrics | ✅ |
 | 5b · Dashboard | Next.js review dashboard, end-to-end browser demo | ✅ |
 | 5c · Digest, chat, tracing | Daily digest e-mail, per-case chat, OpenTelemetry traces in Tempo | ✅ |
-| 6 | Hardening, adversarial set, docs, demo | planned |
+| 6a · Files | Landing-folder router, per-customer folders, archive and quarantine, "Files to decide" for EDI/IT | ✅ |
+| 6b–6d | Access (sales reps see all customers, live role checks, admin screen), adversarial set and security pass, release | planned |
+
+### Phase 6a (file routing; a person decides what cannot be placed)
+
+Cleo drops every 850 / 875 into one landing folder. The router files each purchase order under its customer,
+keeps the untouched original, and sends what it cannot place to quarantine, where a person decides.
+
+```
+data/
+  landing/                         every raw 850 / 875 from Cleo
+  customers/<SAP customer no>/edi/<yyyy>/<mm>/   one purchase order per file
+  customers/<SAP customer no>/documents/         agreements, deal letters, partner guide
+  common/documents/                tariff notices, freight tables, pricing policy
+  inbox/sap_exports/  inbox/price_sheets/
+  archive/                         untouched originals, ledger.jsonl, duplicates/
+  quarantine/                      what nobody could place: the file, <issue>.json (reason, options)
+```
+
+- **Customer per purchase order, not per file.** The ISA sender picks the trading partner; the N1 bill-to
+  DUNS maps to the SAP customer through EDPAR. An interchange with orders for two customers becomes two
+  files. A file seen before (same SHA-256) is not routed again. 28,066 generated files route in about 10 s.
+- **Nothing is guessed or dropped.** Empty, oversized or non-X12 files, broken envelopes, unknown senders,
+  unknown bill-to DUNS, a bill-to of a customer the partner does not order for, a file placed by hand in the
+  wrong customer's folder, and documents that are unreadable, misplaced or look like instructions to an AI
+  each become an issue in **Files to decide** (EDI/IT and admins) and in their morning digest.
+- **The person's options:** file the order under one of that partner's customers, try again after EDPAR or
+  the partner setup was fixed, wait for a resend, or reject. Each decision needs a note, is carried out at
+  once, and is audited; the dashboard shows file names, DUNS and PO numbers, never file contents.
+- **Before this phase**, orders whose customer could not be determined were skipped silently by the loader.
+
+```powershell
+uv run edi-price-migrate                         # database migrations, from any folder in the project
+uv run edi-price-route --migrate-old-layout      # once: move data made before Phase 6 to the new layout
+uv run edi-price-route                           # route landing/ now (the loader also does this)
+uv run edi-price-route --watch                   # keep routing as files arrive
+```
+
+Commands now find the project folder themselves, so they work from `web\` too, and a missing or old data
+folder gives one line saying what to run instead of a stack trace.
 
 ### Phase 5c (daily digest, case chat, tracing)
 
@@ -314,8 +353,9 @@ Design: [`docs/system-design.md`](docs/system-design.md) · Decisions: [`docs/de
 cp .env.example .env          # set passwords
 make setup                    # uv sync
 make up                       # Postgres+pgvector, Keycloak, Mailpit, Prometheus, Grafana
-make migrate                  # apply the schema
-make generate                 # ~6 months of synthetic data into data/ (about 15 s)
+make migrate                  # apply the schema (or: uv run edi-price-migrate)
+make generate                 # ~6 months of synthetic data into data/landing and data/customers (about 15 s)
+uv run edi-price-route        # file each order under its customer (the loader also does this)
 make eval-tools               # score the Phase 1 tools against the labels
 make eval-retrieval           # evidence retrieval recall, no model
 make eval-baseline            # whole agent workflow with the scripted tools-only baseline
@@ -342,7 +382,7 @@ uv run pytest -q
 | Item | Volume |
 | --- | --- |
 | Trading partners / bill-tos / ship-tos | 8 / 12 / ~60 (DUNS in EDPAR) |
-| Raw X12 files | ~28,000 (850 and 875, one PO per interchange) |
+| Raw X12 files | ~28,000 (850 and 875, one PO per interchange) in `landing/`, plus 2 that nobody can place (unknown sender, unknown bill-to) for a person to decide |
 | PO lines | ~153,000 |
 | Labeled mismatches | ~9,900 across 9 root causes, ~10% with two causes |
 | Escalations | ~100 (unknown ship-to DUNS, unpriced material) |
@@ -362,7 +402,7 @@ config/            condition types, partner configs (YAML), generated JSON schem
 db/schema.sql      10 schemas, RLS policies, least-privilege roles
 migrations/        Alembic
 src/edi_price/     application package
-  ingest/          X12 850/875 parser, SAP export and price-sheet readers, file registry
+  ingest/          landing-folder router, X12 850/875 parser, SAP export and price-sheet readers, file registry
   matching/        DUNS via EDPAR, items via KNMT/GTIN, EDI-to-SAP line matching
   pricing/         price store, waterfall calculator, UOM conversion, hypothesis tester
   pipeline/        early warning and blocked-line analysis

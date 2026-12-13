@@ -9,12 +9,17 @@ from edi_price.ingest.sap_exports import MasterData
 from edi_price.ingest.x12 import ParsedPO
 
 
-def resolve_parties(po: ParsedPO, cfg: PartnerConfig, md: MasterData) -> tuple[PartyResolution, list[str]]:
+def resolve_parties(po: ParsedPO, cfg: PartnerConfig, md: MasterData,
+                    assigned_customer: str | None = None) -> tuple[PartyResolution, list[str]]:
+    """assigned_customer: the customer a person chose for an order the router could not place."""
     issues: list[str] = []
     unknown: list[str] = []
     customer_id = ship_to_id = None
     bt = md.edpar.get((po.bill_to_duns or "", "BT"))
-    if bt is None and po.bill_to_duns is None and len(cfg.sold_to) == 1 \
+    if assigned_customer and (bt is None or bt["customer_id"] not in {s.customer_id for s in cfg.sold_to}):
+        customer_id = assigned_customer
+        issues.append("CUSTOMER_ASSIGNED_BY_PERSON")
+    elif bt is None and po.bill_to_duns is None and len(cfg.sold_to) == 1 \
             and not any(w.startswith("MULTIPLE_N1:BT") for w in po.warnings):
         # no bill-to sent (some partners send only ship-to): the sender has exactly one sold-to in SAP
         customer_id = cfg.sold_to[0].customer_id
@@ -71,8 +76,8 @@ class ResolvedPO:
         return bool(self.customer_id and self.ship_to_id and all(ln.material for ln in self.lines))
 
 
-def resolve_po(po: ParsedPO, cfg: PartnerConfig, md: MasterData) -> ResolvedPO:
-    party, issues = resolve_parties(po, cfg, md)
+def resolve_po(po: ParsedPO, cfg: PartnerConfig, md: MasterData, assigned_customer: str | None = None) -> ResolvedPO:
+    party, issues = resolve_parties(po, cfg, md, assigned_customer)
     lines = []
     for ln in po.lines:
         if party.customer_id:

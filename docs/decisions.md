@@ -4,6 +4,9 @@ Newest first. Each entry: decision, reason.
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-12-13 | Built the router (6a): file problems become issues in quarantine/ and ops.file_issues, decided in a Files to decide page by EDI/IT or admins with a note; options assign (only to the partner's own customers), retry, wait for resend, reject | Rule 10; the loader used to skip orders without a customer silently |
+| 2026-12-13 | Commands resolve DATA_DIR against the project folder and print setup problems as one line with the fix; edi-price-migrate runs Alembic from any folder | Running from web\\ failed three ways with misleading errors |
+| 2026-12-13 | The generator adds two files nobody can place (labels/routing_labels.jsonl), derived without the random generator | The path to a person is always exercised; every other number stays the same |
 | 2026-12-13 | Sales reps see all customers through a per-role `all_customers` setting; other roles see assigned customers | The owner's choice for sales reps; a setting covers customers added later and can be turned on for other roles without code |
 | 2026-12-13 | Keycloak is the only source of roles: 5-minute access tokens for the dashboard; batch jobs ask Keycloak at run time (read-only service account) and send nothing if it cannot be reached | A stored copy of roles goes stale; a removed role must stop working within minutes everywhere |
 | 2026-12-13 | Admin user screen, audited access changes, monthly access review report | Assignments managed without the command line; access stays reviewable |

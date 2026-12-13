@@ -7,6 +7,8 @@ Runs the pipeline and the billing check over the files, then writes one case per
 stage. Each case line stores the agent's full input, so the API never re-parses files. Lines the pipeline
 could not settle (unknown party, unknown EDI pattern, no price row ...) open a question for a person.
 Master data is written as svc_ingest, cases as svc_orchestrator; every write is audited. Re-running is safe.
+First it carries out the file decisions people made, then routes landing/ (Pipeline), and copies every file
+the router or the document check could not place into ops.file_issues for a person to decide.
 """
 from __future__ import annotations
 
@@ -20,12 +22,19 @@ from pathlib import Path
 
 from edi_price.agents.context import build_case_input, case_input_to_json
 from edi_price.billing.check import BillingChecker
+from edi_price.config.models import load_partner_configs
+from edi_price.evidence.documents import load_layout_documents
 from edi_price.ingest.db_loader import load_master
+from edi_price.ingest.router import Router
+from edi_price.ingest.sap_exports import MasterData
 from edi_price.obs.tracing import setup_tracing, span
+from edi_price.paths import Layout, data_dir
 from edi_price.pipeline.early_warning import Pipeline
 from edi_price.store import audit
 from edi_price.store.db import connect, dsn, scoped
+from edi_price.store.file_issues import apply_decisions, sync
 
+REPO = Path(__file__).resolve().parents[3]
 STAGE_ORDER = {"EARLY_WARNING": 1, "BLOCKED_ORDER": 2, "BILLING_CHECK": 3}
 ESCALATION_QUESTIONS = {
     "UNKNOWN_PARTY": ("A DUNS on this order is not in EDPAR (new location?). Who is the customer or ship-to?",
@@ -45,17 +54,26 @@ def _priority(amount: Decimal, ship: date | None, today: date) -> Decimal:
 
 
 def load_cases(data_dir: Path, days: int | None = 14, url: str | None = None) -> dict:
-    with span("pipeline.run") as sp:            # parse files, match, price, early warning and blocked orders
+    counts = defaultdict(int)
+    lay = Layout(data_dir).check()
+    with span("files.decisions"), connect(url) as conn:   # carry out what people decided since the last run
+        partners = load_partner_configs(REPO / "config" / "partners")
+        for k, v in apply_decisions(conn, Router(lay, partners, MasterData(lay.sap_exports))).items():
+            counts[f"file_decisions_{k}"] = v
+    with span("pipeline.run") as sp:            # route, parse, match, price, early warning and blocked orders
         pipe = Pipeline(data_dir)
         res = pipe.run()
         sp.set_attribute("purchase_orders", len(pipe.pos))
+    docs = load_layout_documents(lay)
+    pipe.router.record_document_issues(docs.issues)
+    counts.update(pipe.routing.summary())
     with span("billing.check") as sp:
         flags = BillingChecker(pipe, early=res["early"]).run_all()
         sp.set_attribute("flags", len(flags))
     latest: dict[tuple, int] = {}
     for (cid, po, v) in pipe.by_key:
         latest[(cid, po)] = max(v, latest.get((cid, po), 0))
-    today = max(p.parsed.po_date for p in pipe.pos)
+    today = max((p.parsed.po_date for p in pipe.pos), default=date.today())   # a run may hold only issues
     since = today - timedelta(days=days) if days else date.min
 
     lines: dict[tuple, dict] = defaultdict(dict)      # case key -> line_no -> record
@@ -78,9 +96,9 @@ def load_cases(data_dir: Path, days: int | None = 14, url: str | None = None) ->
         rec = lines[key].setdefault(f.line_no, {"stage": "BILLING_CHECK"})
         rec.update(stage="BILLING_CHECK", billing=f)
 
-    counts = defaultdict(int)
     with connect(url) as conn:
         counts.update(load_master(url or dsn(), pipe.partners, pipe.md))
+        counts["files_raised_for_a_person"] = sync(conn, pipe.router)
         for key, by_line in sorted(lines.items()):
             _write_case(conn, pipe, key, by_line, today, counts)
     return dict(counts)
@@ -175,9 +193,10 @@ def main() -> None:
     load_dotenv()
     setup_tracing("edi-price-loader")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--data", type=Path, default=Path("data"))
+    ap.add_argument("--data", type=data_dir, default=None, help="data folder (default: DATA_DIR, else data/ in the project)")
     ap.add_argument("--days", type=int, default=14, help="orders from the last N days (0 = all)")
     a = ap.parse_args()
+    a.data = a.data or data_dir()
     with span("cases.load"):
         out = load_cases(a.data, a.days or None)
     print(json.dumps(out, indent=2, default=str))

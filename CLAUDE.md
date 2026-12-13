@@ -8,7 +8,7 @@ Sales price sheet / SAP pricing, cites the evidence, and leaves every decision t
 Portfolio project on **synthetic data only**.
 
 ## Non-negotiable rules
-1. **No AI component connects to SAP or Cleo.** The system reads files only. Target layout (router in Phase 6):
+1. **No AI component connects to SAP or Cleo.** The system reads files only (`src/edi_price/paths.py`):
    `data/landing/` (all EDI from Cleo) → `data/customers/<SAP customer no>/edi/`, documents in
    `data/customers/<no>/documents/` and `data/common/documents/`, plus `archive/` and `quarantine/`;
    SAP exports and price sheets in `data/inbox/{sap_exports,price_sheets}`.
@@ -46,7 +46,8 @@ Portfolio project on **synthetic data only**.
 ```
 make setup      # uv sync
 make up         # docker compose up -d (Postgres+pgvector, Keycloak, Mailpit, Prometheus, Grafana)
-make migrate    # alembic upgrade head
+make migrate    # uv run edi-price-migrate (works from any folder in the project)
+make route      # uv run edi-price-route: landing/ -> customers/<no>/edi/, quarantine what cannot be placed
 make generate   # full synthetic dataset into data/
 make test       # pytest
 make lint       # ruff

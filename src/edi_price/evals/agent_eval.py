@@ -130,6 +130,10 @@ def evaluate_agents(data_dir: Path, split: str = "dev", provider_name: str = "ba
             "citation_ok": bool(set(cited) & set(lb["expected_evidence"])),
             "numbers_ok": all(c.passed for c in verdict.rule_checks if c.name.startswith("numbers")) if verdict else False,
             "rubric": verdict.rubric if verdict else None, "verdict": verdict.verdict.value if verdict else None,
+            "failed_checks": [c.name for c in verdict.rule_checks if not c.passed] if verdict else [],
+            "judge_reasons": (verdict.reasons or [])[:3] if verdict else [],
+            "confidence": diag.confidence if diag else None,
+            "prompt_versions": sorted({r["prompt_version"] for r in out.get("runs", [])}),
             "revisions": out.get("revise_count", 0), "cost_usd": cost, "latency_s": round(latency[-1], 2),
             "refused_tools": sum(len(r["refused_tools"]) for r in out.get("runs", []))})
     return _score(rows, latency, costs, provider_name, split, cfg)
@@ -241,7 +245,11 @@ def main_agents() -> None:
         print(f"\n{len(misses)} cases not decided correctly (label -> prediction / question):")
         for r in misses[:40]:
             q = (r.get("question") or {}).get("text", "")
-            print(f"  {r['case_key']}: {r['label']} -> {r.get('pred')} {('| asked: ' + q[:110]) if r.get('escalated') else ''}")
+            print(f"  {r['case_key']}: {r['label']} -> {r.get('pred')} conf={r.get('confidence')} "
+                  f"{('| asked: ' + q[:90]) if r.get('escalated') else ''}")
+            if r.get("failed_checks") or r.get("judge_reasons"):
+                print(f"      last verdict {r.get('verdict')}: checks failed {r.get('failed_checks')}; "
+                      f"judge: {' / '.join(x[:120] for x in r.get('judge_reasons', []))}")
     print(f"full report: {path}")
 
 

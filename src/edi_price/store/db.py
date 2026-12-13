@@ -14,7 +14,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 ROLES = {"svc_ingest", "svc_indexer", "svc_orchestrator", "svc_action", "app_api",
-         "agent_root_cause", "agent_sheet_review", "agent_comms", "agent_judge"}
+         "agent_root_cause", "agent_sheet_review", "agent_comms", "agent_judge", "agent_chat", "svc_notify"}
 
 
 def dsn() -> str:

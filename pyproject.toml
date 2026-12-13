@@ -23,6 +23,10 @@ dependencies = [
     "prometheus-client>=0.26.0",
     "langgraph-checkpoint-postgres>=3.3.0",
     "psycopg-pool>=3.3.4",
+    "opentelemetry-api>=1.46.1",
+    "opentelemetry-sdk>=1.46.1",
+    "opentelemetry-exporter-otlp-proto-http>=1.46.1",
+    "opentelemetry-instrumentation-fastapi>=0.67b1",
 ]
 
 [dependency-groups]
@@ -45,6 +49,9 @@ edi-price-api = "edi_price.api.app:main"
 edi-price-users = "edi_price.store.users:main"
 edi-price-load-cases = "edi_price.store.loader:main"
 edi-price-eval-handwritten = "edi_price.evals.handwritten:main"
+edi-price-digest = "edi_price.notify.digest:main"
+edi-price-traces = "edi_price.obs.tracing:main"
+edi-price-eval-chat = "edi_price.evals.chat_eval:main"
 
 [build-system]
 requires = ["hatchling"]

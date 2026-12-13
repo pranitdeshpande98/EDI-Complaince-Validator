@@ -22,6 +22,7 @@ from edi_price.agents.context import case_input_from_json
 from edi_price.agents.workflow import Deps, build_graph, pending_question, resume, start
 from edi_price.evidence.index import EvidenceIndex
 from edi_price.llm.provider import LLMConfig, LLMProvider
+from edi_price.obs.tracing import current_trace_id, span
 from edi_price.pricing.store import PriceStore
 from edi_price.store import audit
 from edi_price.store.db import dsn, scoped
@@ -75,6 +76,12 @@ class CaseService:
 
     # ---- actions ------------------------------------------------------------------------------------------------
     def analyze(self, case_id: uuid.UUID, customer_id: str, actor: str) -> dict:
+        with span("case.analyze", {"case_id": str(case_id), "customer_id": customer_id}) as sp:
+            out = self._analyze(case_id, customer_id, actor)
+            sp.set_attribute("status", out["status"])
+            return out
+
+    def _analyze(self, case_id: uuid.UUID, customer_id: str, actor: str) -> dict:
         with scoped(self.conn, "svc_orchestrator", [customer_id]) as cur:
             case, line = self._case(cur, case_id), self._main_line(cur, case_id)
             if line is None:
@@ -131,11 +138,11 @@ class CaseService:
             case = self._case(cur, case_id)
             for r in out.get("runs", [])[-3:]:
                 cur.execute("INSERT INTO ops.agent_runs (case_id, customer_id, agent, provider, model, prompt_version, "
-                            "input_tokens, output_tokens, cost_usd, latency_ms, status) "
-                            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                            "input_tokens, output_tokens, cost_usd, latency_ms, status, trace_id) "
+                            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                             (case_id, customer_id, r["agent"], self.llm.provider or "baseline", r["model"],
                              r["prompt_version"], r["input_tokens"], r["output_tokens"], r["cost_usd"],
-                             r["latency_ms"], "OK" if r["status"] == "OK" else "INVALID_OUTPUT"))
+                             r["latency_ms"], "OK" if r["status"] == "OK" else "INVALID_OUTPUT", current_trace_id()))
             diag_id = None
             if out.get("diagnosis"):
                 d = out["diagnosis"]

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
 import { Problem, useApi } from "@/components/Load";
+import { CaseChat } from "@/components/CaseChat";
 import { PriceLadder } from "@/components/PriceLadder";
 import { StatusTag } from "@/components/Tags";
 import { patch, post } from "@/lib/api";
@@ -122,6 +123,7 @@ export default function CasePage() {
               ))}
             </section>
           ) : null}
+          <CaseChat caseId={c.case_id} />
           <section className="panel" aria-labelledby="history">
             <h2 id="history">History</h2>
             <table>

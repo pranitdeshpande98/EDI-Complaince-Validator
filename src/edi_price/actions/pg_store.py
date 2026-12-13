@@ -9,6 +9,7 @@ import uuid
 from datetime import datetime
 
 import psycopg
+from psycopg.rows import tuple_row
 
 from edi_price.actions.service import ActionError, Approval, OutboxRow, TokenRow
 
@@ -19,7 +20,7 @@ class PgActionStore:
         self.user_ids = user_ids                     # reviewer name -> iam.users.user_id
 
     def add_approval(self, a: Approval, t: TokenRow) -> None:
-        with self.conn.cursor() as cur:
+        with self.conn.cursor(row_factory=tuple_row) as cur:
             cur.execute("INSERT INTO hitl.approvals (approval_id, customer_id, action_type, target_id, amount_usd, "
                         "approved_by, second_approver, approved_at) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
                         (a.approval_id, a.customer_id, a.action_type, a.target_id, a.amount_usd,
@@ -30,7 +31,7 @@ class PgActionStore:
                         (t.token_hash, t.approval_id, t.action_type, t.target_id, t.expires_at))
 
     def use_token(self, h: str, action_type: str, target_id: uuid.UUID, now: datetime) -> Approval:
-        with self.conn.cursor() as cur:
+        with self.conn.cursor(row_factory=tuple_row) as cur:
             cur.execute("UPDATE hitl.approval_tokens SET used_at = %s WHERE token_hash = %s AND action_type = %s "
                         "AND target_id = %s AND used_at IS NULL AND expires_at > %s RETURNING approval_id",
                         (now, h, action_type, target_id, now))
@@ -52,14 +53,14 @@ class PgActionStore:
             return Approval(a[0], a[1], a[2], a[3], a[4], "", None, a[5])
 
     def outbox_get(self, key: str) -> OutboxRow | None:
-        with self.conn.cursor() as cur:
+        with self.conn.cursor(row_factory=tuple_row) as cur:
             cur.execute("SELECT outbox_id, draft_id, customer_id, idempotency_key, to_address, status, "
                         "provider_msg_id, sent_at FROM outbound.email_outbox WHERE idempotency_key = %s", (key,))
             r = cur.fetchone()
             return OutboxRow(*r) if r else None
 
     def outbox_add(self, row: OutboxRow) -> OutboxRow:
-        with self.conn.cursor() as cur:
+        with self.conn.cursor(row_factory=tuple_row) as cur:
             cur.execute("INSERT INTO outbound.email_outbox (outbox_id, draft_id, customer_id, idempotency_key, "
                         "to_address, status) VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT (idempotency_key) DO NOTHING "
                         "RETURNING outbox_id", (row.outbox_id, row.draft_id, row.customer_id, row.idempotency_key,
@@ -69,6 +70,6 @@ class PgActionStore:
         return row
 
     def outbox_mark_sent(self, row: OutboxRow) -> None:
-        with self.conn.cursor() as cur:
+        with self.conn.cursor(row_factory=tuple_row) as cur:
             cur.execute("UPDATE outbound.email_outbox SET status = 'SENT', provider_msg_id = %s, sent_at = %s "
                         "WHERE outbox_id = %s", (row.provider_msg_id, row.sent_at, row.outbox_id))

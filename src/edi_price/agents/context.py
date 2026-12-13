@@ -4,6 +4,7 @@ The customer filter is applied here and in every tool; agents never pick a custo
 """
 from __future__ import annotations
 
+import json
 from dataclasses import asdict, dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -80,3 +81,19 @@ def build_case_input(pipe: Pipeline, rpo: ResolvedPO, line: LineResult) -> CaseI
                     for c in line.candidates], partner_quirks=cfg.quirks,
         review_amount_usd=cfg.thresholds.review_amount_usd, min_confidence=cfg.thresholds.min_confidence,
         other_customer_terms=others)
+
+
+def case_input_to_json(c: CaseInput) -> dict:
+    """JSON-safe form, stored with each case line so the API never re-parses files."""
+    return json.loads(json.dumps(asdict(c), default=str))
+
+
+def case_input_from_json(d: dict) -> CaseInput:
+    from datetime import date as _date
+    from decimal import Decimal as _Dec
+    v = dict(d)
+    for k in ("po_date", "order_received_on"):
+        v[k] = _date.fromisoformat(v[k])
+    for k in ("qty", "customer_net", "expected_net", "sap_net", "idoc_price", "review_amount_usd"):
+        v[k] = None if v.get(k) in (None, "None") else _Dec(str(v[k]))
+    return CaseInput(**v)

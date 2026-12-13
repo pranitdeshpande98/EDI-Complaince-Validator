@@ -20,7 +20,45 @@ or deal that proves the correct price, and asks a reviewer what to do.
 | 2 · Root cause and evidence | Indexing, evidence search, root-cause and judge agents, human-in-the-loop | ✅ |
 | 3 · Price-sheet review + hand-written cases | Sheet checks, anomaly model, sheet review agent, 20 hand-written held-out cases | ✅ |
 | 4 · Billing check and comms | Billing check, deduction-risk rules + ML model, comms agent, approval tokens, email outbox | ✅ |
-| 5–6 | Dashboard, memory, hardening | planned |
+| 5a · API, auth and memory | FastAPI over Postgres, Keycloak, approvals, checkpointer, memory, audit, metrics | ✅ |
+| 5b · Dashboard | Next.js review dashboard, end-to-end demo | in progress |
+| 6 | Hardening, adversarial set, docs, demo | planned |
+
+### Phase 5a (dashboard API, Keycloak, approvals, memory)
+
+The reviewer's backend. Files are loaded into Postgres as cases by a batch job; the API serves the
+dashboard and runs agents on request. Every request runs as `app_api` under row-level security for the
+user's assigned customers; each component writes as its own database role.
+
+| Piece | What it does |
+| --- | --- |
+| `edi-price-load-cases` | Runs the pipeline and billing check, writes one case per customer + PO + version (stage EARLY_WARNING → BLOCKED_ORDER → BILLING_CHECK), stores each line's full agent input so the API never re-parses files, opens questions for pipeline escalations. Safe to rerun |
+| `edi-price-api` | FastAPI: needs-your-input queue, cases, analyse, answer, conclusion approval, decision, comms draft, edit, send, billing flags, clear invoice, memory, audit check, `/metrics` |
+| Keycloak | Real OIDC tokens (RS256, checked against the realm's keys, client `azp` checked). Demo users riley (sales rep), pat and morgan (pricing managers), alex (AR), eddie (EDI/IT), ada (admin); password from `KC_DEMO_PASSWORD` |
+| `edi-price-users` | Admin: assign customers to a user by e-mail, before or after their first login |
+| Checkpointer | LangGraph `PostgresSaver` in the `graph` schema: a question pauses the case; the answer resumes it from the saved point, also after a restart |
+| Approvals | Price conclusion, send email, clear invoice, write memory: each issues a single-use token spent once server-side. Role limits come from `iam.role_limits`; over $10,000 a second, different approver must agree (the first approval waits as a pending row) |
+| Comms | Runs as `agent_comms` on `outbound.v_comms_case` only. Sentences of the reviewer's note that no compliant email can contain (credit offers, internal wording, extra addresses, other customers) are removed before the agent sees them and listed as "left out" beside the draft. An edit makes a new draft and re-runs the policy checks |
+| Memory | Reviewer decisions that differ from the recommendation (with a reason) or are marked "remember" become proposals; a pricing manager, EDI/IT or admin approves them (WRITE_MEMORY). The root-cause agent gets a `read_memory` tool with approved items for that customer, valid on the PO date |
+| Audit | `ops.append_audit` / `ops.verify_audit` (security-definer functions): roles append to the hash chain without being able to read the log |
+| Metrics | Prometheus `/metrics` (open cases and dollars, questions, approved and refused actions, analyses, latency); Grafana dashboard provisioned |
+
+Checked here: 7 API tests on a fresh database with signed test tokens (forged, expired and wrong-client
+tokens refused; users see only their customers; role limits and two-person rule; comms with "left out";
+single send; memory approval; billing clearance; audit chain), and once against a real Keycloak in Docker.
+
+Found while building it: the comms view from Phase 0 runs with its owner's rights, and a superuser owner
+bypasses row-level security, so `agent_comms` could have read other customers' approved cases through it.
+The view now filters by the caller's customers explicitly (`tests/test_db.py`).
+
+Run it (after `make up`, `make migrate`, `uv run synthgen --out data --seed 42`):
+
+```powershell
+uv run edi-price-load-cases --data data --days 14
+uv run edi-price-users assign --email riley@demo.example --customers 100101,100102
+uv run edi-price-users assign --email pat@demo.example --all
+uv run edi-price-api        # http://localhost:8000/docs ; AGENT_PROVIDER=baseline costs nothing
+```
 
 ### Phase 4 (billing check, deduction risk, comms, actions)
 

@@ -3,20 +3,157 @@
   "enabled": true,
   "roles": {
     "realm": [
-      {"name": "SALES_REP"},
-      {"name": "PRICING_MGR"},
-      {"name": "AR_ANALYST"},
-      {"name": "EDI_IT"},
-      {"name": "ADMIN"}
+      {
+        "name": "SALES_REP",
+        "description": "Sales representative"
+      },
+      {
+        "name": "PRICING_MGR",
+        "description": "Pricing manager"
+      },
+      {
+        "name": "AR_ANALYST",
+        "description": "AR analyst"
+      },
+      {
+        "name": "EDI_IT",
+        "description": "EDI / IT"
+      },
+      {
+        "name": "ADMIN",
+        "description": "Administrator"
+      }
     ]
   },
   "clients": [
     {
       "clientId": "edi-price-dashboard",
+      "name": "EDI price compliance dashboard",
       "publicClient": true,
       "standardFlowEnabled": true,
-      "redirectUris": ["http://localhost:3000/*"],
-      "webOrigins": ["http://localhost:3000"]
+      "directAccessGrantsEnabled": true,
+      "redirectUris": [
+        "http://localhost:3000/*"
+      ],
+      "webOrigins": [
+        "http://localhost:3000"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:3000/*"
+      },
+      "fullScopeAllowed": true
+    }
+  ],
+  "accessTokenLifespan": 300,
+  "users": [
+    {
+      "username": "riley",
+      "email": "riley@demo.example",
+      "firstName": "Riley",
+      "lastName": "Rep",
+      "enabled": true,
+      "emailVerified": true,
+      "realmRoles": [
+        "SALES_REP"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${KC_DEMO_PASSWORD}",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "pat",
+      "email": "pat@demo.example",
+      "firstName": "Pat",
+      "lastName": "Pricing",
+      "enabled": true,
+      "emailVerified": true,
+      "realmRoles": [
+        "PRICING_MGR"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${KC_DEMO_PASSWORD}",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "morgan",
+      "email": "morgan@demo.example",
+      "firstName": "Morgan",
+      "lastName": "Manager",
+      "enabled": true,
+      "emailVerified": true,
+      "realmRoles": [
+        "PRICING_MGR"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${KC_DEMO_PASSWORD}",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "alex",
+      "email": "alex@demo.example",
+      "firstName": "Alex",
+      "lastName": "Receivables",
+      "enabled": true,
+      "emailVerified": true,
+      "realmRoles": [
+        "AR_ANALYST"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${KC_DEMO_PASSWORD}",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "eddie",
+      "email": "eddie@demo.example",
+      "firstName": "Eddie",
+      "lastName": "Integration",
+      "enabled": true,
+      "emailVerified": true,
+      "realmRoles": [
+        "EDI_IT"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${KC_DEMO_PASSWORD}",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "ada",
+      "email": "ada@demo.example",
+      "firstName": "Ada",
+      "lastName": "Admin",
+      "enabled": true,
+      "emailVerified": true,
+      "realmRoles": [
+        "ADMIN"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${KC_DEMO_PASSWORD}",
+          "temporary": false
+        }
+      ]
     }
   ]
 }

@@ -59,9 +59,12 @@ def parse_number(label: str, value) -> Decimal:
 class EvidenceTools:
     """Evidence tools bound to ONE case: customer and PO date come from the case, never from the model."""
 
-    def __init__(self, index: EvidenceIndex, store: PriceStore, case: CaseInput):
+    def __init__(self, index: EvidenceIndex, store: PriceStore, case: CaseInput, memory: list[dict] | None = None):
         self.index, self.store, self.case = index, store, case
         self.retrieved: dict[str, EvidenceRef] = {}
+        # approved long-term memory for THIS customer, valid on the PO date, newest first; fetched by the
+        # service under the agent's database role (row-level security), never chosen by the model
+        self.memory = memory or []
 
     def _keep(self, hits: list[EvidenceHit]) -> list[dict]:
         out = []
@@ -103,7 +106,19 @@ class EvidenceTools:
                  "N days, with net prices per row.",
                  {"type": "object", "properties": {"days_back": {"type": "integer", "minimum": 1, "maximum": 120}}},
                  self._history),
-        ]
+        ] + ([Tool("read_memory", "What reviewers approved about this customer from past cases (facts, habits, "
+                   "handling rules), newest first. Memory is a hint: documents and tool results decide.",
+                   {"type": "object", "properties": {"query": {"type": "string"},
+                                                     "types": {"type": "array", "items": {"type": "string", "enum": [
+                                                         "EPISODIC", "SEMANTIC", "PROCEDURAL"]}}},
+                    "required": ["query"]}, self._memory)] if self.memory else [])
+
+    def _memory(self, query: str, types: list[str] | None = None, k: int = 5) -> list[dict]:
+        words = {w for w in query.lower().split() if len(w) > 2}
+        items = [m for m in self.memory if not types or m["memory_type"] in types]
+        items.sort(key=lambda m: -len(words & set(m["content"].lower().split())))      # stable: newest first
+        return [{"memory_type": m["memory_type"], "content": m["content"], "valid_from": m.get("valid_from"),
+                 "approved_on": m.get("approved_at")} for m in items[:k]]
 
     def _history(self, days_back: int = 60) -> list[dict]:
         c = self.case

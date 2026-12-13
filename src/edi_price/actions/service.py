@@ -26,11 +26,13 @@ from typing import Protocol
 ACTIONS = {"PRICE_CONCLUSION", "SEND_EMAIL", "APPROVE_SHEET", "CLEAR_INVOICE", "WRITE_MEMORY", "MARK_MAPPING_ERROR"}
 
 # $ approval limits per role and action (None = unlimited); above TWO_PERSON_USD a second approver is needed
+# kept equal to iam.role_limits (migration 0004); the API passes the database's limits when it has them
 ROLE_LIMITS: dict[str, dict[str, Decimal | None]] = {
     "SALES_REP": {"SEND_EMAIL": Decimal("5000"), "PRICE_CONCLUSION": Decimal("5000"), "CLEAR_INVOICE": Decimal("1000")},
     "PRICING_MGR": {a: None for a in ACTIONS},
     "AR_ANALYST": {"CLEAR_INVOICE": Decimal("25000"), "PRICE_CONCLUSION": Decimal("25000")},
-    "EDI_IT": {"MARK_MAPPING_ERROR": None},
+    "EDI_IT": {"MARK_MAPPING_ERROR": None, "WRITE_MEMORY": None},
+    "ADMIN": {"WRITE_MEMORY": None},
 }
 TWO_PERSON_USD = Decimal("10000")
 TOKEN_TTL = timedelta(minutes=15)
@@ -166,6 +168,7 @@ class ActionService:
     store: Store
     mailer: Mailer
     clock: callable = field(default=lambda: datetime.now(UTC))
+    limits: dict[str, dict[str, Decimal | None]] = field(default_factory=lambda: ROLE_LIMITS)
 
     def approve(self, *, user: str, roles: set[str], action_type: str, target_id: uuid.UUID, customer_id: str,
                 amount_usd: Decimal | None = None, second_approver: str | None = None,
@@ -184,21 +187,23 @@ class ActionService:
         self.store.add_approval(a, TokenRow(token_hash(token), a.approval_id, action_type, target_id, now + TOKEN_TTL))
         return token
 
-    @staticmethod
-    def _check_limit(roles: set[str], action_type: str, amount: Decimal | None) -> None:
-        limits = [ROLE_LIMITS.get(r, {}) for r in roles]
+    def _check_limit(self, roles: set[str], action_type: str, amount: Decimal | None) -> None:
+        limits = [self.limits.get(r, {}) for r in roles]
         allowed = [lim[action_type] for lim in limits if action_type in lim]
         if not allowed:
             raise ActionError(f"no role allows {action_type}")
         if amount is not None and None not in allowed and amount > max(allowed):
             raise ActionError(f"{action_type} of ${amount} is over this approver's limit (${max(allowed)})")
 
-    def send_email(self, token: str | None, *, draft, case, contact_email: str) -> OutboxRow:
+    def send_email(self, token: str | None, *, draft, case, contact_email: str,
+                   target_id: uuid.UUID | None = None) -> OutboxRow:
         """Send an approved draft. `draft` is an EmailDraft, `case` the ApprovedCase it was written for."""
         from edi_price.agents.comms import policy_checks  # local import: agents never import this module
         if not token:
             raise ActionError("an approval token is required")
-        draft_id = draft_id_of(draft)
+        # the token is bound to the stored draft row (immutable: an edit makes a new row) or, without a
+        # database, to the draft's exact content
+        draft_id = target_id or draft_id_of(draft)
         approval = self.store.use_token(token_hash(token), "SEND_EMAIL", draft_id, self.clock())
         if approval.customer_id != case.customer_id:
             raise ActionError("approval is for another customer")

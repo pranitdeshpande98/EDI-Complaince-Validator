@@ -176,3 +176,27 @@ def test_action_tokens_are_single_use_and_outbox_is_idempotent(conn):
     cur = _as_role(c, "svc_action", [b])                      # another customer's context sees nothing
     assert store.outbox_get(f"idem-{draft}") is None
     cur.execute("ROLLBACK")
+
+
+def test_comms_view_is_scoped_to_the_callers_customers(conn):
+    """v_comms_case runs as its owner; its explicit filter must still hide other customers' cases."""
+    c, a, b = conn
+    with c.cursor() as cur:
+        for cust in (a, b):
+            cid = uuid.uuid4()
+            cur.execute("INSERT INTO cases.cases (case_id, case_ref, customer_id, case_type, status, po_number) "
+                        "VALUES (%s,%s,%s,'BLOCKED_ORDER','APPROVED',%s)", (cid, f"V-{cid.hex[:8]}", cust, f"PO{cid.hex[:6]}"))
+            lid = uuid.uuid4()
+            cur.execute("INSERT INTO cases.case_lines (case_line_id, case_id, customer_id, qty, customer_net, "
+                        "expected_net) VALUES (%s,%s,%s,10,1,2)", (lid, cid, cust))
+            cur.execute("INSERT INTO cases.diagnoses (case_id, case_line_id, customer_id, categories, explanation, "
+                        "recommended_action, confidence, status) VALUES (%s,%s,%s,'{CUSTOMER_ERROR}','x',"
+                        "'CONTACT_CUSTOMER',0.9,'APPROVED')", (cid, lid, cust))
+    cur = _as_role(c, "agent_comms", [a])
+    cur.execute("SELECT DISTINCT customer_id FROM outbound.v_comms_case")
+    assert [r[0] for r in cur.fetchall()] == [a]
+    cur.execute("ROLLBACK")
+    cur = _as_role(c, "agent_comms", [])
+    cur.execute("SELECT count(*) FROM outbound.v_comms_case")
+    assert cur.fetchone()[0] == 0
+    cur.execute("ROLLBACK")

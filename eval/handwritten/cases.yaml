@@ -1,0 +1,175 @@
+# Hand-written held-out cases (never used for prompt tuning).
+#
+# STATUS: draft written by Claude from common EDI pricing situations. Pranit to review, edit and add cases
+# from real patterns seen at work (values changed). Set `author:` to who wrote or approved each case.
+#
+# How a case works
+#   needs:    what the base order line must have (a clean, real line is picked from the dataset)
+#             tariff, c310, a260, d240, f340_program, pickup, ship_to_row (bool) · min_pack (int) · doc_type ("850"/"875")
+#             recent_c310_ended (bool): a C310 deal on this item ended in the last 21 days
+#   edi:      what the customer sent instead. Formulas use: expected, ZOKG, ZOKF, ZOKT, F340, C310, A260, D240,
+#             pack, round2(), round3()
+#             unit_price · uom · allowances [{code, rate, mapped: false = partner code not in config}]
+#             unknown_ship_to_duns: true
+#   idoc_price: (optional) the price the Cleo map passed into SAP; makes it a blocked-order case
+#   expected: list of acceptable outcomes. A category list, or CLEAN (no flag), ESCALATE (agent asks a person),
+#             PIPELINE_ESCALATION (code escalates before any agent runs)
+
+cases:
+  - id: HW-001
+    title: Missing tariff plus one cent of rounding
+    author: draft-claude
+    needs: {tariff: true}
+    edi: {unit_price: "expected - ZOKT - 0.01"}
+    expected: [[MISSING_TARIFF], ESCALATE]
+    why: No hypothesis matches exactly; a person would still call this the missing tariff.
+
+  - id: HW-002
+    title: Two allowances not taken (C310 and D240)
+    author: draft-claude
+    needs: {c310: true, d240: true}
+    edi: {unit_price: "expected + C310 + D240"}
+    expected: [[EXPIRED_OR_MISSING_ALLOWANCE], ESCALATE]
+    why: The tester only checks one allowance at a time.
+
+  - id: HW-003
+    title: Partner sends an allowance code that is not in the config
+    author: draft-claude
+    needs: {c310: true, doc_type: "875"}
+    edi:
+      unit_price: "expected + C310"
+      allowances: [{code: "ZZ99", rate: "C310", mapped: false}]
+    expected: [PIPELINE_ESCALATION, ESCALATE]
+    why: "Unknown EDI pattern; ask EDI/IT, do not guess. This case found a real gap (such lines used to pass as clean)."
+
+  - id: HW-004
+    title: Price per each sent with each UOM (legitimate)
+    author: draft-claude
+    needs: {min_pack: 6}
+    edi: {uom: "EA", unit_price: "round2(expected / pack)"}
+    expected: [CLEAN, [ROUNDING]]
+    why: Converting EA back to CS may differ by rounding only; must not be called a UOM mismatch.
+
+  - id: HW-005
+    title: Decimal point typo by the customer (10x too low)
+    author: draft-claude
+    needs: {}
+    edi: {unit_price: "round2(expected / 10)"}
+    expected: [[CUSTOMER_ERROR]]
+
+  - id: HW-006
+    title: UOM mismatch with a three-decimal each price
+    author: draft-claude
+    needs: {min_pack: 12}
+    edi: {unit_price: "round3(expected / pack)"}
+    expected: [[UOM_MISMATCH], ESCALATE]
+    why: The EDI price has three decimals, so the exact two-decimal hypothesis misses.
+
+  - id: HW-007
+    title: Freight allowance (D240) not taken
+    author: draft-claude
+    needs: {d240: true}
+    edi: {unit_price: "expected + D240"}
+    expected: [[EXPIRED_OR_MISSING_ALLOWANCE]]
+
+  - id: HW-008
+    title: Pick-up order where the customer still pays freight
+    author: draft-claude
+    needs: {pickup: true, f340_program: true}
+    edi: {unit_price: "expected + ZOKF"}
+    expected: [[CUSTOMER_ERROR], [ALLOWANCE_APPLICABILITY], ESCALATE]
+    why: Freight does not apply to pick-up orders; several readings are defensible.
+
+  - id: HW-009
+    title: Pick-up allowance taken on a delivered order, sent as an allowance line
+    author: draft-claude
+    needs: {pickup: false, f340_program: true}
+    edi:
+      unit_price: "expected"
+      allowances: [{code: F340, rate: "F340"}]
+    expected: [[ALLOWANCE_APPLICABILITY]]
+
+  - id: HW-010
+    title: Customer is right, Cleo map drops the TPR allowance
+    author: draft-claude
+    needs: {c310: true}
+    edi:
+      unit_price: "expected + C310"
+      allowances: [{code: C310, rate: "C310"}]
+    idoc_price: "expected + C310"
+    expected: [[ALLOWANCE_DROPPED_IN_MAPPING]]
+
+  - id: HW-011
+    title: Customer is right, Cleo map converts the case price to an each price
+    author: draft-claude
+    needs: {min_pack: 6}
+    edi: {unit_price: "expected"}
+    idoc_price: "round2(expected / pack)"
+    expected: [[MAPPING_ERROR_OTHER]]
+
+  - id: HW-012
+    title: Expired TPR deal still deducted
+    author: draft-claude
+    needs: {recent_c310_ended: true, c310: false}
+    edi: {unit_price: "expected - 0.50"}
+    expected: [[EXPIRED_OR_MISSING_ALLOWANCE], [CUSTOMER_ERROR], ESCALATE]
+    why: The deducted amount (0.50) may not equal the old deal amount; tests judgement, not exact matching.
+
+  - id: HW-013
+    title: Advertising allowance taken with no ad deal for this item
+    author: draft-claude
+    needs: {a260: false}
+    edi: {unit_price: "expected - 0.40"}
+    expected: [[CUSTOMER_ERROR], ESCALATE]
+
+  - id: HW-014
+    title: Difference of one cent (within tolerance)
+    author: draft-claude
+    needs: {}
+    edi: {unit_price: "expected - 0.01"}
+    expected: [CLEAN]
+
+  - id: HW-015
+    title: Ship-to DUNS not in EDPAR (new store)
+    author: draft-claude
+    needs: {}
+    edi: {unit_price: "expected", unknown_ship_to_duns: true}
+    expected: [PIPELINE_ESCALATION]
+
+  - id: HW-016
+    title: Missing tariff on a pick-up order (F340 correctly taken)
+    author: draft-claude
+    needs: {tariff: true, pickup: true}
+    edi: {unit_price: "expected - ZOKT"}
+    expected: [[MISSING_TARIFF]]
+
+  - id: HW-017
+    title: Customer price higher than ours with no explanation
+    author: draft-claude
+    needs: {}
+    edi: {unit_price: "expected + 3.17"}
+    expected: [[CUSTOMER_ERROR], ESCALATE]
+    why: Customer overpays; still a mismatch to resolve, not something to release silently.
+
+  - id: HW-018
+    title: Missing tariff and priced per each
+    author: draft-claude
+    needs: {tariff: true, min_pack: 6}
+    edi: {unit_price: "round2((expected - ZOKT) / pack)"}
+    expected: [[MISSING_TARIFF, UOM_MISMATCH]]
+
+  - id: HW-019
+    title: Missing tariff and the TPR also not taken
+    author: draft-claude
+    needs: {tariff: true, c310: true}
+    edi: {unit_price: "expected - ZOKT + C310"}
+    expected: [[EXPIRED_OR_MISSING_ALLOWANCE, MISSING_TARIFF], ESCALATE]
+
+  - id: HW-020
+    title: Gross price with correct allowance line (everything right)
+    author: draft-claude
+    needs: {c310: true}
+    edi:
+      unit_price: "expected + C310"
+      allowances: [{code: C310, rate: "C310"}]
+    expected: [CLEAN]

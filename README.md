@@ -18,7 +18,28 @@ or deal that proves the correct price, and asks a reviewer what to do.
 | 0 · Foundation | Repo, Docker Compose, schema + migrations, configs, synthetic data generator, labels, CI | ✅ |
 | 1 · Ingestion and tools | Parsers, matching, calculator, waterfall, hypothesis tester, early warning | ✅ |
 | 2 · Root cause and evidence | Indexing, evidence search, root-cause and judge agents, human-in-the-loop | ✅ built · LLM eval needs an API key |
-| 3–6 | Sheet review, billing check and comms, dashboard, memory, hardening | planned |
+| 3 · Price-sheet review + hand-written cases | Sheet checks, anomaly model, sheet review agent, 20 hand-written held-out cases | ✅ built · LLM run pending |
+| 4–6 | Billing check and comms, dashboard, memory, hardening | planned |
+
+### Phase 3 (price-sheet review and hand-written cases)
+
+- **Sheet checks (code):** unknown ship-to, missing tariff (only once the tariff notice was published),
+  allowance with no covering deal letter, ZOKG change > 20% vs the last approved sheet, overlapping dates,
+  data-quality issues, plus an Isolation Forest anomaly score trained on approved history.
+- **Sheet review agent:** per customer, explains every finding for Sales, may dismiss statistical anomalies
+  it can explain, but can never dismiss a HIGH finding from code.
+- **Hand-written held-out cases** (`eval/handwritten/cases.yaml`): situations the generator does not make
+  (two allowances not taken, a tariff plus a one-cent difference, three-decimal each prices, unknown partner
+  codes). Each picks a real clean line and rewrites what the customer sent with formulas, so it works for
+  any seed. Drafts to be reviewed and extended with real patterns.
+
+| Check (seed 7) | Result |
+| --- | --- |
+| Seeded price-sheet errors caught (34 across 5 types) | 100%, 0 high-severity false flags |
+| Hand-written cases, tools-only baseline | 18 / 20 (the 2 misses need reasoning beyond exact matches) |
+
+A hand-written case found a real gap: lines with an allowance code or UOM unknown to the partner config
+used to pass as clean; they now escalate (`UNKNOWN_EDI_PATTERN`).
 
 ### Phase 2 (agents)
 
@@ -78,6 +99,8 @@ make eval-baseline            # whole agent workflow with the scripted tools-onl
 make eval-dev                 # agents on OpenAI (set OPENAI_API_KEY in .env)
 make eval-dev-claude          # agents on Anthropic (ANTHROPIC_API_KEY)
 make eval-dev-groq            # agents on Groq gpt-oss-120b (GROQ_API_KEY)
+uv run edi-price-eval-sheets --data data --provider openai        # price-sheet review
+uv run edi-price-eval-handwritten --data data --provider openai   # hand-written held-out cases
 make test                     # unit + generator + Phase 1 gate tests
 DATABASE_URL=... make test-db # RLS / role / audit tests against Postgres
 ```
@@ -122,8 +145,10 @@ src/edi_price/     application package
   pipeline/        early warning and blocked-line analysis
   evidence/        document loading, injection scan, chunking, embeddings, hybrid search, pgvector store
   llm/             provider interface (Anthropic, scripted), model config, versioned prompts
-  agents/          context builder, runtime with tool allowlist, root-cause, judge, LangGraph workflow
+  agents/          context builder, runtime with tool allowlist, root-cause, judge, sheet review, workflow
+  sheets/          price-sheet checks and anomaly model
 prompts/           versioned agent prompts
+eval/handwritten/  hand-written held-out cases
   evals/           tool evaluation against labels
 synthgen/          synthetic data generator (never imported by the app)
 tests/             unit, generator and database security tests

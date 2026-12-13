@@ -177,8 +177,8 @@ TOOL_ALLOWLIST: dict[str, set[str]] = {
         "get_customer_documents", "read_memory", "ask_human",
     },
     "SHEET_REVIEW": {
-        "sheet_diff", "anomaly_scores", "price_history", "search_evidence",
-        "read_memory", "ask_human",
+        "sheet_diff", "anomaly_scores", "price_history", "search_evidence", "find_tariff_notices", "find_deals",
+        "get_customer_documents", "read_memory", "ask_human",
     },
     "COMMS": {
         "partner_rules", "render_template", "ask_human",

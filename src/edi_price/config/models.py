@@ -93,6 +93,8 @@ class AllowanceMap(_Strict):
     rate: str
     uom: str
     amount_type: Literal["RATE_PER_UOM", "TOTAL"] = "RATE_PER_UOM"
+    handling: str | None = None                  # e.g. G72.02 or SAC.12 (method of handling)
+    off_invoice_handling: list[str] = ["02"]     # handling codes that reduce the invoice; others (01 bill back) do not
     code_map: dict[str, str]
 
     @field_validator("code_map")

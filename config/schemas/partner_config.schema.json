@@ -58,6 +58,28 @@
           "title": "Amount Type",
           "type": "string"
         },
+        "handling": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Handling"
+        },
+        "off_invoice_handling": {
+          "default": [
+            "02"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Off Invoice Handling",
+          "type": "array"
+        },
         "code_map": {
           "additionalProperties": {
             "type": "string"

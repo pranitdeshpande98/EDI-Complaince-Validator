@@ -36,6 +36,7 @@ allowances:
   code: SAC.02
   rate: SAC.08
   uom: SAC.09
+  handling: SAC.12          # 02 off invoice, 01 bill back (bill-backs do not reduce the net)
   code_map:
     F340: F340
     C310: C310

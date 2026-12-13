@@ -94,3 +94,102 @@ pickup_indicator: {segment: G66, element: G66.02, values: [H]}
     allowance = po.lines[1].allowances[0]
     assert allowance.condition_code == "C310" and str(allowance.rate) == "4.8"   # sent as -4.8, taken off the price
     assert "HEADER_ALLOWANCE:97" in po.warnings                                 # order-level amount, not dropped silently
+
+
+# ---- shapes seen in published partner samples (all values fictional) -------------------------------------
+def _cfg(tmp_path, doc_type, sender, lines, allowances, header, pickup, uom_map=None, sold_to=1):
+    import yaml
+    cfg = dict(partner_id="sample", name="sample", version=1, doc_type=doc_type, x12_version="004010",
+               isa_sender={"qualifier": "ZZ", "id": sender}, gs_id=sender,
+               sold_to=[{"customer_id": f"99900{i}", "name": "s"} for i in range(sold_to)],
+               header=header, lines=lines, uom_map=uom_map or {"CA": "CS", "EA": "EA"}, allowances=allowances,
+               pickup_indicator=pickup)
+    (tmp_path / "s.yaml").write_text(yaml.safe_dump(cfg))
+    return load_partner_configs(tmp_path)
+
+
+def _isa(sender, el="*", term="~"):
+    isa = el.join(["ISA", "00", " " * 10, "00", " " * 10, "ZZ", f"{sender:<15}", "ZZ", f"{'SUPPLIER':<15}",
+                   "260101", "0900", "U", "00401", "000000001", "0", "T", ">"]) + term
+    assert len(isa) == 106
+    return isa
+
+
+PO1 = dict(segment="PO1", qty="PO1.02", uom="PO1.03", unit_price="PO1.04", price_basis="PO1.05",
+           product_qualifier="PO1.06", product_id="PO1.07", product_id_type="VN")
+SAC = dict(segment="SAC", code="SAC.02", rate="SAC.08", uom="SAC.09", handling="SAC.12", code_map={"C310": "C310"})
+BEG = dict(po_number="BEG.03", po_date="BEG.05", duns_qualifier="91")
+FOB = dict(segment="FOB", element="FOB.01", values=["CC"])
+
+
+def test_two_purchase_orders_in_one_file_with_caret_separator_and_repeated_line_ids(tmp_path):
+    from edi_price.ingest.x12 import parse_interchange
+    cfgs = _cfg(tmp_path, "850", "CARETSAMPLE", PO1, SAC, BEG, FOB)
+
+    def tx(ctrl, po, lines):
+        segs = [f"ST^850^{ctrl}", f"BEG^00^NE^{po}^^20260101", "N1^ST^STORE^91^555", *lines]
+        return segs + [f"SE^{len(segs) + 1}^{ctrl}"]
+    segs = [*tx("0001", "POA", ["PO1^1^1^CA^12.34^UM^VN^111"]),
+            *tx("0002", "POB", ["PO1^1^3^EA^1.10^PE^VN^222", "PO1^2^2^CA^45.67^UM^VN^333", "PO1^2^2^EA^4.50^PE^VN^333"])]
+    text = _isa("CARETSAMPLE", "^") + "\n".join(
+        ["GS^PO^CARETSAMPLE^SUPPLIER^20260101^0900^1^X^004010", *segs, "GE^2^1", "IEA^1^000000001"]) .replace("\n", "~\n") + "~"
+    pos = parse_interchange(text, cfgs)
+    assert [p.po_number for p in pos] == ["POA", "POB"]
+    assert [ln.line_no for ln in pos[1].lines] == [1, 2, 3]                  # position, PO1-01 repeats "2"
+    assert [ln.partner_line_id for ln in pos[1].lines] == ["1", "2", "2"]
+    assert pos[1].lines[0].price_basis == "PE"
+    with pytest.raises(X12Error):
+        parse_x12(text, cfgs)                                                  # single-PO helper refuses two
+
+
+def test_blank_line_ids_and_newline_terminators(tmp_path):
+    cfgs = _cfg(tmp_path, "850", "NLSAMPLE", PO1, SAC, BEG, FOB)
+    segs = ["ST*850*0001", "BEG*00*SA*PO9**20260101", "N1*ST*STORE*91*22222 ", "PO1**4*EA*11.10**VN*111",
+            "PO1**3*EA*2**VN*222", "SE*6*0001"]
+    text = _isa("NLSAMPLE", term="\r") + "\n" + "\r\n".join(
+        ["GS*PO*NLSAMPLE*SUPPLIER*20260101*0900*1*X*004010", *segs, "GE*1*1", "IEA*1*000000001"]) + "\r\n"
+    po = parse_x12(text, cfgs)
+    assert [ln.line_no for ln in po.lines] == [1, 2] and po.lines[0].partner_line_id is None
+    assert po.ship_to_duns == "22222"
+
+
+def test_billback_allowance_does_not_reduce_the_net(tmp_path):
+    from edi_price.ingest.x12 import ParsedLine
+    g68 = dict(segment="G68", qty="G68.01", uom="G68.02", unit_price="G68.03", product_qualifier="G68.07",
+               product_id="G68.08", product_id_type="UK")
+    g72 = dict(segment="G72", code="G72.01", rate="G72.05", uom="G72.07", handling="G72.02",
+               code_map={"80": "C310", "62": "A260"})
+    cfgs = _cfg(tmp_path, "875", "BBSAMPLE", g68, g72, dict(po_number="G50.03", po_date="G50.02", duns_qualifier="9"),
+                dict(segment="G66", element="G66.02", values=["H"]))
+    segs = ["ST*875*0001", "G50*N*20260101*PO7", "G66*CC*H", "N1*ST*STORE*9*0999999990008",
+            "N1*BT*CHAIN*9*0999999990000", "G68*375*CA*16.56*000000000000*PI*1*UK*00099999000011",
+            "G72*80*02***2.63", "G72*80*01***2.4", "G72*62*02***.0828", "SE*10*0001"]
+    text = _isa("BBSAMPLE") + "~".join(["GS*OG*BBSAMPLE*SUPPLIER*20260101*0900*1*X*004010UCS", *segs, "GE*1*1",
+                                         "IEA*1*000000001"]) + "~"
+    po = parse_x12(text, cfgs)
+    line: ParsedLine = po.lines[0]
+    assert [a.off_invoice for a in line.allowances] == [True, False, True]
+    net = line.unit_price - sum(a.rate for a in line.allowances if a.off_invoice)
+    assert str(net) == "13.8472" and po.pickup
+
+
+def test_no_price_sent_and_repeated_ship_to(tmp_path):
+    g68 = dict(segment="G68", qty="G68.01", uom="G68.02", unit_price="G68.03", product_qualifier="G68.05",
+               product_id="G68.06", product_id_type="IN")
+    g72 = dict(segment="G72", code="G72.01", rate="G72.05", uom="G72.07", code_map={})
+    cfgs = _cfg(tmp_path, "875", "NOPRICE", g68, g72, dict(po_number="G50.03", po_date="G50.02", duns_qualifier="9"),
+                dict(segment="G66", element="G66.02", values=["H"]))
+    segs = ["ST*875*0001", "G50*N*20260101*PO8", "N1*ST*Vendor name*9*0011111111100",
+            "N1*ST*STORE 2*9*0099999999906", "N1*ST*HQ*9*0099999999901", "G68*36*CA**000000000000*IN*912345",
+            "G76*1*UN", "SE*8*0001"]
+    text = _isa("NOPRICE") + "~".join(["GS*OG*NOPRICE*SUPPLIER*20260101*0900*1*X*004010UCS", *segs, "GE*1*1",
+                                        "IEA*1*000000001"]) + "~"
+    po = parse_x12(text, cfgs)
+    assert po.lines[0].unit_price is None and "PRICE_NOT_SENT:1" in po.warnings
+    assert po.ship_to_duns is None and "MULTIPLE_N1:ST" in po.warnings      # never pick one of three silently
+
+
+def test_unexpected_errors_quarantine_instead_of_crashing():
+    bad = _x12(BODY).replace("G68*10*CA*25.40", "G68*ten*CA*25.40")
+    with pytest.raises(X12Error):
+        parse_x12(bad, CFG)

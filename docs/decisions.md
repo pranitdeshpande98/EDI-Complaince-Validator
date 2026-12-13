@@ -4,6 +4,9 @@ Newest first. Each entry: decision, reason.
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-12-13 | Sales reps see all customers through a per-role `all_customers` setting; other roles see assigned customers | The owner's choice for sales reps; a setting covers customers added later and can be turned on for other roles without code |
+| 2026-12-13 | Keycloak is the only source of roles: 5-minute access tokens for the dashboard; batch jobs ask Keycloak at run time (read-only service account) and send nothing if it cannot be reached | A stored copy of roles goes stale; a removed role must stop working within minutes everywhere |
+| 2026-12-13 | Admin user screen, audited access changes, monthly access review report | Assignments managed without the command line; access stays reviewable |
 | 2026-12-13 | When a step fails, data is missing or ambiguous, or an agent cannot act or verify its answer, the item stops and a person decides (question in Needs your input with what was tried and the options); no silent defaults, retries that hide the problem, or dropped items | The owner's rule: people make the call whenever the system cannot |
 | 2026-12-13 | EDI arrives in one landing folder; a router files each purchase order under customers/<SAP customer no>/edi/, keeps originals in archive/, sends what it cannot place to quarantine/ with a question; documents per customer plus common/ | Mirrors how Cleo delivers files; customer known per purchase order (EDPAR), not per file; maps one to one to S3 prefixes |
 | 2026-12-13 | Routing decides the customer per purchase order from ISA sender + N1 DUNS (EDPAR), splitting interchanges that hold several customers' orders | One partner can order for several SAP customers and one interchange can hold several purchase orders |

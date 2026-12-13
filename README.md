@@ -21,8 +21,37 @@ or deal that proves the correct price, and asks a reviewer what to do.
 | 3 · Price-sheet review + hand-written cases | Sheet checks, anomaly model, sheet review agent, 20 hand-written held-out cases | ✅ |
 | 4 · Billing check and comms | Billing check, deduction-risk rules + ML model, comms agent, approval tokens, email outbox | ✅ |
 | 5a · API, auth and memory | FastAPI over Postgres, Keycloak, approvals, checkpointer, memory, audit, metrics | ✅ |
-| 5b · Dashboard | Next.js review dashboard, end-to-end demo | in progress |
+| 5b · Dashboard | Next.js review dashboard, end-to-end browser demo | ✅ |
 | 6 | Hardening, adversarial set, docs, demo | planned |
+
+### Phase 5b (review dashboard)
+
+`web/` is a Next.js 15 app that signs in through Keycloak (authorization code + PKCE; the token lives in
+session storage and is sent to the API as a bearer token). It holds no data of its own: every screen is a
+call to the Phase 5a API, so row-level security decides what each person sees.
+
+| Screen | What the reviewer does there |
+| --- | --- |
+| Needs your input | Cases waiting on them, most money first: questions to answer, conclusions to approve, drafts to send |
+| Cases | Every case they may see, filtered by stage, status and customer |
+| Case | The customer's price against ours per line, the reason with its evidence (deal letters, price history), the history, and the steps: analyse, answer questions, approve the conclusion, choose what to do, review and send the email. Sentences of their note that cannot go in an email are shown as "left out" beside the draft |
+| Before billing | Lines SAP would invoice above the customer's price before the next billing run, by money at risk; "Invoice as is" needs an approval |
+| What we learned | Memory proposals; pricing managers approve or retire them |
+
+![A blocked order: the price gap, the reason with its evidence, and the draft email](docs/img/dashboard-case.png)
+
+```powershell
+# API on :8000 (see Phase 5a), then:
+cd web
+copy .env.local.example .env.local   # set NEXT_PUBLIC_OIDC_ISSUER to your Keycloak port, e.g. http://localhost:8081/realms/edi-price
+npm install
+npm run dev                          # http://localhost:3000, sign in as riley / KC_DEMO_PASSWORD
+```
+
+`e2e/dashboard_demo.py` drives Chrome through the whole flow (riley analyses a blocked order, approves the
+conclusion, chooses to contact the customer with a note that includes a credit offer, sees it left out,
+sends the email; pat approves the memory item) and saves a screenshot of each step:
+`uv run --with playwright python e2e/dashboard_demo.py --password <KC_DEMO_PASSWORD> --shots shots`.
 
 ### Phase 5a (dashboard API, Keycloak, approvals, memory)
 

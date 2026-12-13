@@ -4,6 +4,10 @@ Newest first. Each entry: decision, reason.
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-12-13 | When a step fails, data is missing or ambiguous, or an agent cannot act or verify its answer, the item stops and a person decides (question in Needs your input with what was tried and the options); no silent defaults, retries that hide the problem, or dropped items | The owner's rule: people make the call whenever the system cannot |
+| 2026-12-13 | EDI arrives in one landing folder; a router files each purchase order under customers/<SAP customer no>/edi/, keeps originals in archive/, sends what it cannot place to quarantine/ with a question; documents per customer plus common/ | Mirrors how Cleo delivers files; customer known per purchase order (EDPAR), not per file; maps one to one to S3 prefixes |
+| 2026-12-13 | Routing decides the customer per purchase order from ISA sender + N1 DUNS (EDPAR), splitting interchanges that hold several customers' orders | One partner can order for several SAP customers and one interchange can hold several purchase orders |
+| 2026-12-13 | Folders are named by SAP customer number; folder permissions add a second layer, row-level security stays the real isolation | Names change; a router bug must not expose another customer |
 | 2026-12-13 | Case chat is read-only and bound to one case by the API; every number in an answer must appear in a tool result from that run, else one re-ask and then a fixed reply | Reviewers act on prices: a plausible invented number is worse than no answer. Actions stay under Decide with approval tokens |
 | 2026-12-13 | The digest reads each person's data as app_api with their customers, sections gated by their roles (as of last sign-in) and role limits; one per person per day | Same isolation as the dashboard; nobody is told about work they cannot do; reruns are safe |
 | 2026-12-13 | Roles are copied from the token to iam.user_roles at each sign-in | Batch jobs need roles without a token; Keycloak stays the source of truth |

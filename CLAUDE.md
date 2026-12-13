@@ -8,8 +8,10 @@ Sales price sheet / SAP pricing, cites the evidence, and leaves every decision t
 Portfolio project on **synthetic data only**.
 
 ## Non-negotiable rules
-1. **No AI component connects to SAP or Cleo.** The system reads files only:
-   `data/inbox/{edi,sap_exports,price_sheets}` and `data/documents/<customer>/`.
+1. **No AI component connects to SAP or Cleo.** The system reads files only. Target layout (router in Phase 6):
+   `data/landing/` (all EDI from Cleo) → `data/customers/<SAP customer no>/edi/`, documents in
+   `data/customers/<no>/documents/` and `data/common/documents/`, plus `archive/` and `quarantine/`;
+   SAP exports and price sheets in `data/inbox/{sap_exports,price_sheets}`.
 2. **Code does the arithmetic and parsing; the LLM never computes a price.** X12 parsing, UOM
    conversion, price lookup, the waterfall and the hypothesis tester are deterministic tools.
 3. **The reviewer makes the final call.** Agents only recommend. Whether to act (for example,
@@ -24,6 +26,9 @@ Portfolio project on **synthetic data only**.
    re-running the calculator (avoids circular evals).
 8. **No real company data, names, prices, DUNS or GTINs.** Retailers are fictional.
 9. **Secrets live in `.env`** (never committed); only `.env.example` is in git.
+10. **When in doubt, a person decides.** If anything fails, data is missing or ambiguous, or an agent cannot
+    act or verify its answer: stop that item, keep what was done, and ask a person (Needs your input) with what
+    was tried and the options. Never a silent default, a hidden retry, a guess or a dropped file.
 
 ## Domain facts the code relies on
 - Customer identification: ISA sender → partner config; N1 bill-to / ship-to DUNS → SAP

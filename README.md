@@ -26,7 +26,38 @@ or deal that proves the correct price, and asks a reviewer what to do.
 | 6a · Files | Landing-folder router, per-customer folders, archive and quarantine, "Files to decide" for EDI/IT | ✅ |
 | 6b · Access | Sales reps see all customers, live roles from Keycloak, People and access, monthly access review | ✅ |
 | UI polish | Responsive layout (desktop, tablet, phone), paged and sortable lists, loading placeholders, confirmations | ✅ |
-| 6c–6d | Adversarial set and security pass, release | planned |
+| 6c · UI tests | 34 browser tests: every button and form, each save checked after a reload, roles, phone layout | ✅ |
+| 6c · Security | Adversarial set, security pass, CI, threat model | in progress |
+| 6d | Release | planned |
+
+### Phase 6c, part 1 (browser tests)
+
+`e2e/ui/` holds 34 browser tests (Playwright, pytest) that run against the real stack: Keycloak sign-in,
+the API with the free `baseline` agent, Postgres and the dashboard. They cover every button and form:
+
+- **Sign-in:** sign-in, wrong password, sign-out, a broken callback.
+- **Menu and pages by role:** what each role sees, and pages for other roles.
+- **Case list:** search, filters, sorting, paging.
+- **Case steps:** analyse, answer a question, approve, decide, draft, edit, cancel, send.
+- **Approval limits:** the sales rep's $5,000 limit and the two-person rule above $10,000.
+- **Before billing:** "Invoice as is".
+- **Files to decide:** all four decisions, on a real quarantined file.
+- **Memory:** suggest, approve, retire.
+- **People and access:** add a person, change customers, turn access off and on, the access review.
+- **Layout and errors:** phone layout, keyboard skip link, labelled controls, API failures.
+
+After every save the test reloads the page and checks the change was stored, not only shown.
+
+Each test makes its own data (a fresh case, a file dropped into `landing/` and quarantined by the router, a new
+person) and cleans up, so the suite runs in any order and can be rerun without a reset (about one minute).
+A failing test leaves a screenshot and a Playwright trace in `e2e/ui/artifacts/`.
+
+The tests found one real bug, now fixed: a case closed with "No action" still offered **Approve conclusion**.
+
+```powershell
+uv run --group ui playwright install chromium        # once
+uv run --group ui pytest e2e/ui                      # reads KC_DEMO_PASSWORD, DATABASE_URL, DATA_DIR from .env
+```
 
 ### Phase 6b (who sees what, and how fast changes take effect)
 
@@ -416,6 +447,7 @@ uv run edi-price-eval-sheets --data data --provider openai        # price-sheet 
 uv run edi-price-eval-handwritten --data data --provider openai   # hand-written held-out cases
 make test                     # unit + generator + Phase 1 gate tests
 DATABASE_URL=... make test-db # RLS / role / audit tests against Postgres
+make test-ui                  # browser tests (needs the API and dashboard running)
 ```
 
 **Windows (PowerShell, no `make`):** the CLI reads `.env` itself.

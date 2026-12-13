@@ -5,6 +5,7 @@ description = "Multi-agent AI system that explains EDI 850/875 price mismatches 
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "python-dotenv>=1.0",
     "pydantic>=2.8",
     "pyyaml>=6.0",
     "jsonschema>=4.22",
@@ -36,6 +37,10 @@ dev = [
     "pytest>=8.2",
     "ruff>=0.5",
 ]
+ui = [                      # browser tests in e2e/ui: uv run --group ui playwright install chromium
+    "playwright>=1.49",
+    "pytest>=8.2",
+]
 
 [project.scripts]
 synthgen = "synthgen.cli:main"
@@ -65,7 +70,7 @@ packages = ["src/edi_price", "synthgen"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "."]
-markers = ["db: needs a running Postgres (DATABASE_URL)"]
+markers = ["db: needs a running Postgres (DATABASE_URL)", "ui: browser test against the running stack"]
 
 [tool.ruff]
 line-length = 110

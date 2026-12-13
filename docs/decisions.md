@@ -4,6 +4,7 @@ Newest first. Each entry: decision, reason.
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-12-13 | Browser tests (6c) run against the real stack (Keycloak, API with the free baseline agent, Postgres, dashboard), not a mocked API; each test makes and removes its own data and checks every save after a reload | "Click save and it is saved" can only be shown end to end; own data makes the suite rerunnable without a reset |
 | 2026-12-13 | Real-sample batch 2: an allowance sent only as a total or percent, or a charge on a line, sends that one line to a person instead of quarantining the file or turning it into a rate in code; `SAC*N` lines are skipped; item pairs are found by qualifier | Costco's sample was quarantined whole for one allowance; turning a total or percent into a per-unit amount is a business rule to agree with Sales first (rule 10) |
 | 2026-12-13 | Dashboard polish before 6c: kept the existing identity (navy sidebar, Public Sans, blue and red accents, the price bar) and fixed layout and flow: drawer menu below 1024 px, tables as cards on phones, paging and sorting in the browser (lists are capped at 500), placeholders, toasts, no browser dialogs | Reviewers also work from tablets and phones; a 400-row page was unusable; a redesign would have cost more than it gave |
 | 2026-12-13 | Built 6b: one database function (`iam.customers_for`) decides a person's customers for the API and the digest; sales reps get every customer through `iam.roles.all_customers` | One definition, enforced by row-level security; no copy of the rule in code |

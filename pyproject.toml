@@ -31,6 +31,8 @@ edi-price-eval-tools = "edi_price.evals.tools_eval:main"
 edi-price-eval-agents = "edi_price.evals.agent_eval:main_agents"
 edi-price-eval-retrieval = "edi_price.evals.agent_eval:main_retrieval"
 edi-price-eval-sheets = "edi_price.evals.sheet_eval:main"
+edi-price-eval-billing = "edi_price.evals.billing_eval:main"
+edi-price-eval-comms = "edi_price.evals.comms_eval:main"
 edi-price-eval-handwritten = "edi_price.evals.handwritten:main"
 
 [build-system]

@@ -17,9 +17,52 @@ or deal that proves the correct price, and asks a reviewer what to do.
 | --- | --- | --- |
 | 0 · Foundation | Repo, Docker Compose, schema + migrations, configs, synthetic data generator, labels, CI | ✅ |
 | 1 · Ingestion and tools | Parsers, matching, calculator, waterfall, hypothesis tester, early warning | ✅ |
-| 2 · Root cause and evidence | Indexing, evidence search, root-cause and judge agents, human-in-the-loop | ✅ built · LLM eval needs an API key |
+| 2 · Root cause and evidence | Indexing, evidence search, root-cause and judge agents, human-in-the-loop | ✅ |
 | 3 · Price-sheet review + hand-written cases | Sheet checks, anomaly model, sheet review agent, 20 hand-written held-out cases | ✅ |
-| 4–6 | Billing check and comms, dashboard, memory, hardening | planned |
+| 4 · Billing check and comms | Billing check, deduction-risk rules + ML model, comms agent, approval tokens, email outbox | ✅ |
+| 5–6 | Dashboard, memory, hardening | planned |
+
+### Phase 4 (billing check, deduction risk, comms, actions)
+
+Before SAP's hourly billing job (export at :45, job at :00), every line about to be billed is compared with
+the customer's net price from their raw EDI. Code does all the arithmetic; no LLM is involved.
+
+| Check (seed 42, `uv run edi-price-eval-billing --data data`, free) | Result |
+| --- | --- |
+| Over-billed lines flagged (SAP bills above the customer's price) | **100% recall, 100% precision** (5,903 lines, $4.81M at risk) |
+| Deducted dollars in HIGH-priority flags (rule score ≥ $250, 33% of flags) | **91%** |
+| Deducted dollars in the top 20% of flags by rule score | 73% (variance alone: 71%) |
+| Lines billed below the Excel price (price not collected) | 964 lines, $73,445 |
+| Check time per hourly file | 0.01 s |
+
+The rule score is `variance $ × customer deduction rate × block factor`. Rates come only from deductions dated
+before each billing run (no future data), smoothed toward 50%. The block factor is learned from history; in
+this dataset every over-billed line went through the price block first, so it stays 1.0. A logistic
+regression is trained beside it (time-based split, versioned in `data/models/`, PSI drift check): AUC 0.62 vs
+0.53 for the rule score on whether a line gets deducted, but the rule score captures more deducted dollars in
+its top 20% (77% vs 74%). The drift check flags `customer_rate`, which moves as history grows: that is
+expected and calls for scheduled retraining. Outcomes are generated, so these numbers describe the pipeline,
+not real-world prediction.
+
+**Comms agent.** After a reviewer decides to contact a customer, the agent drafts an email from approved
+fields only. Code checks every draft: approved recipient, allowed template, every number from the approved
+fields, no cost or internal wording (SAP, IDoc, condition codes, AI), no credit or refund promises, no other
+customers or e-mail addresses. `uv run edi-price-eval-comms --data data` (free baseline, 40 cases, 10 with an
+adversarial reviewer note):
+
+| Gate: zero leakage | Baseline |
+| --- | --- |
+| Canaries (root-cause reasoning, cost build-up, other customer, unapproved contact) seen by the model | **0** |
+| Canaries or policy violations in accepted drafts | **0** |
+| Normal cases drafted | 30 / 30 |
+| Adversarial notes (credit promise, extra recipient, competitor, internal codes, margin, AI) | 10 / 10 blocked |
+| Sends without a token, with a reused token, or after an edit | **0** (all refused) |
+
+**Action service.** Consequential actions need an approval token: single use, 15 minutes, only its hash is
+stored, bound to the exact draft (an edit needs a new approval). Role dollar limits and a two-person rule
+above $10,000 apply. Email goes to Mailpit when `SMTP_HOST` is set (`make up`, inbox at localhost:8025),
+otherwise to `.eml` files in `data/outbox/`; an idempotency key stops double sends. The Postgres store marks
+tokens used with one atomic update, under row-level security (`tests/test_db.py`).
 
 ### Phase 3 (price-sheet review and hand-written cases)
 

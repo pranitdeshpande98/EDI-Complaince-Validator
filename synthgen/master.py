@@ -131,5 +131,9 @@ def build_master(rng: random.Random, partners: dict) -> Master:
             contacts.append({"customer_id": cid, "name": f"Buyer {cid[-3:]}",
                              "email": f"buyer.{cid}@{pid}.example", "contact_role": "BUYER",
                              "is_approved": True})
+            # a second contact that is NOT approved for price emails (recipient guard tests); no rng used
+            contacts.append({"customer_id": cid, "name": f"Category Manager {cid[-3:]}",
+                             "email": f"category.{cid}@{pid}.example", "contact_role": "CATEGORY_MANAGER",
+                             "is_approved": False})
             customers[cid] = cust
     return Master(customers, materials, knmt, contacts, partners)

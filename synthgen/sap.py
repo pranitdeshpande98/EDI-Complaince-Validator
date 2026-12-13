@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import csv
 import random
+import uuid
 from collections import defaultdict
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -39,6 +40,7 @@ def write_exports(pos: list[PO], master: Master, out: Path, rng: random.Random) 
     blocked_by_day: dict = defaultdict(list)
     billing_by_day: dict = defaultdict(list)
     deductions: list[dict] = []
+    billing_labels: list[dict] = []
     idoc = 5000000
     stats = {"blocked_lines": 0, "billed_lines": 0}
     for po in pos:
@@ -77,10 +79,21 @@ def write_exports(pos: list[PO], master: Master, out: Path, rng: random.Random) 
                 "block_released_at": release_at.isoformat(timespec="minutes") if ln.blocked else "",
                 "released_by": "SALES01" if ln.blocked else ""})
             stats["billed_lines"] += 1
+            risky = ln.customer_net is not None and ln.truth is not None and sap_net > ln.customer_net
+            label = {"customer_id": po.customer_id, "customer_po": po.po_number, "sales_order": po.sales_order,
+                     "item": item, "line_no": ln.line_no, "goods_issue_date": gi.isoformat(),
+                     "risky": bool(risky and sap_net - ln.customer_net > Decimal("0.01")),
+                     "variance_usd": f"{max(Decimal('0'), sap_net - ln.customer_net) * ln.qty:.2f}"
+                     if ln.customer_net is not None else "0.00",
+                     "was_blocked": ln.blocked, "categories": list(ln.categories), "deducted": False,
+                     "deducted_amount": "0.00"}
+            billing_labels.append(label)
             # AR deduction history: customers short-pay when our invoice price exceeds their price
-            if ln.customer_net is not None and ln.truth is not None and sap_net > ln.customer_net:
+            if risky:
                 p = cust.deduction_rate * (0.6 if ln.blocked else 1.0)
                 if rng.random() < p:
+                    label["deducted"] = True
+                    label["deducted_amount"] = f"{(sap_net - ln.customer_net) * ln.qty:.2f}"
                     deductions.append({
                         "customer_id": po.customer_id, "customer_po": po.po_number, "sales_order": po.sales_order,
                         "item": item, "invoice_date": (gi + timedelta(days=1)).isoformat(),
@@ -92,10 +105,18 @@ def write_exports(pos: list[PO], master: Master, out: Path, rng: random.Random) 
         _write(exp / f"blocked_orders_{d:%Y%m%d}_2330.csv", BLOCKED_COLS, rows)
     for d, rows in sorted(billing_by_day.items()):
         _write(exp / f"billing_ready_{d:%Y%m%d}_2345.csv", BILLING_COLS, rows)
+    # the system sees deductions as an AR export (FI short-pays with a reason code); it only uses rows dated
+    # before the billing run it is scoring, so later deductions never leak into a score
+    last = max((d for d in billing_by_day), default=None)
+    if last is not None:
+        _write(exp / f"ar_deductions_{last:%Y%m%d}_2350.csv",
+               ["customer_id", "customer_po", "sales_order", "item", "invoice_date", "deduction_date",
+                "deducted_amount", "reason_code"], deductions)
     _write(out / "master" / "ar_deductions_history.csv",
            ["customer_id", "customer_po", "sales_order", "item", "invoice_date", "deduction_date",
             "deducted_amount", "reason_code"], deductions)
     stats["deductions"] = len(deductions)
+    stats["billing_labels"] = billing_labels
     return stats
 
 
@@ -125,3 +146,8 @@ def write_master_data(master: Master, out: Path, as_of: datetime) -> None:
     marm = [{"material": m.material, "alt_uom": "CS", "numerator": m.pack, "denominator": 1}
             for m in master.materials.values()]
     _write(exp / f"master_{stamp}_marm.csv", list(marm[0]), marm)
+    # contact persons (SAP KNVK-like); "approved for price emails" is maintained in this app, exported here
+    knvk = [{"contact_id": str(uuid.uuid5(uuid.NAMESPACE_URL, f"contact:{c['email']}")), "customer_id": c["customer_id"],
+             "name": c["name"], "email": c["email"], "role": c["contact_role"],
+             "approved_for_price_email": "Y" if c["is_approved"] else "N"} for c in master.contacts]
+    _write(exp / f"master_{stamp}_knvk.csv", list(knvk[0]), knvk)

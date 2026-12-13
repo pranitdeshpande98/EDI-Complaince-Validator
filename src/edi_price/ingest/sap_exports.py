@@ -104,6 +104,37 @@ def _read(path: Path, model: type[BaseModel]) -> list:
         return [model.model_validate(row) for row in reader]
 
 
+class ARDeduction(BaseModel):
+    """A customer short-pay from the AR export (FI), with its reason code."""
+    customer_id: str
+    customer_po: str
+    sales_order: str
+    item: str
+    invoice_date: date
+    deduction_date: date
+    deducted_amount: Decimal
+    reason_code: str
+
+
+class Contact(BaseModel):
+    """Customer contact person (KNVK-like). Only approved contacts can receive price emails."""
+    contact_id: str
+    customer_id: str
+    name: str
+    email: str
+    role: str
+    approved_for_price_email: bool
+
+    @field_validator("approved_for_price_email", mode="before")
+    @classmethod
+    def _yn(cls, v):
+        return str(v).upper() in ("Y", "X", "TRUE", "1")
+
+
+def read_ar_deductions(path: Path) -> list[ARDeduction]:
+    return _read(path, ARDeduction)
+
+
 def read_blocked(path: Path) -> list[BlockedLine]:
     return _read(path, BlockedLine)
 
@@ -120,6 +151,8 @@ def export_kind(path: Path) -> str:
         return "SAP_BILLING"
     if n.startswith("master_"):
         return "SAP_MASTER"
+    if n.startswith("ar_deductions_"):
+        return "SAP_AR"
     raise ExportError(f"unknown export file {n}")
 
 
@@ -142,6 +175,11 @@ class MasterData:
         for r in rows("knvp"):
             self.ship_tos.setdefault(r["sold_to"], set()).add(r["ship_to"])
         self.knmt = {(r["customer_id"], r["customer_item"]): r["material"] for r in rows("knmt")}
+        knvk = folder / f"master_{self.as_of}_knvk.csv"
+        self.contacts: dict[str, list[Contact]] = {}
+        if knvk.exists():
+            for c in _read(knvk, Contact):
+                self.contacts.setdefault(c.customer_id, []).append(c)
         mara = rows("mara")
         self.materials = {r["material"]: r for r in mara}
         self.by_gtin = {r["gtin"]: r["material"] for r in mara if r["gtin"]}

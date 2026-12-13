@@ -31,6 +31,7 @@ prompt_versions:                                 # recorded on every run; v1 kep
   ROOT_CAUSE: v3
   JUDGE: v2
   SHEET_REVIEW: v1
+  COMMS: v1
 pricing_usd_per_mtok:
   claude-sonnet-5-5: {input: 2.00, output: 10.00}
   claude-haiku-5-5:  {input: 0.10, output: 0.50}

@@ -1,7 +1,8 @@
 "use client";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Problem, useApi } from "@/components/Load";
+import { Problem, Skeleton, useApi } from "@/components/Load";
+import { Pager, usePaged } from "@/components/Table";
 import { day, say, usd } from "@/lib/format";
 
 type Q = { question_id: string; case_id: string; trigger: string; question_text: string; required_role: string;
@@ -11,6 +12,7 @@ type Q = { question_id: string; case_id: string; trigger: string; question_text:
 export default function Queue() {
   const router = useRouter();
   const { data, error, loading } = useApi<Q[]>("/api/queue");
+  const paged = usePaged(data ?? [], 25);
   return (
     <>
       <div className="page-head">
@@ -20,7 +22,7 @@ export default function Queue() {
         </div>
       </div>
       <Problem text={error} />
-      {loading && !data ? <p className="muted">Loading…</p> : null}
+      {loading && !data ? <Skeleton rows={6} /> : null}
       {data && data.length === 0 ? (
         <div className="panel">
           <h2>Nothing is waiting for you</h2>
@@ -30,25 +32,27 @@ export default function Queue() {
       ) : null}
       {data && data.length > 0 ? (
         <div className="table-wrap">
-          <table>
-            <thead><tr><th>Ships</th><th>Customer</th><th>Order</th><th>Question</th><th>Who answers</th>
+          <table className="cards">
+            <thead><tr><th>Order</th><th>Ships</th><th>Customer</th><th>Question</th><th>Who answers</th>
               <th className="num">At stake</th></tr></thead>
             <tbody>
-              {data.map((q) => (
+              {paged.items.map((q) => (
                 <tr key={q.question_id} className="row-link" onClick={() => router.push(`/cases/${q.case_id}`)}>
-                  <td>{day(q.requested_ship_date)}</td>
-                  <td>{q.customer_name}</td>
-                  <td><Link href={`/cases/${q.case_id}`}>{q.case_ref}</Link><div className="small muted">{say(q.case_type)}</div></td>
-                  <td><span className={`tag ${q.trigger === "HIGH_AMOUNT" ? "risk" : "wait"}`}>{say(q.trigger)}</span>
-                    <div className="small">{q.question_text}</div></td>
-                  <td className="small">{say(q.required_role)}</td>
-                  <td className="num">{usd(q.amount_at_stake)}</td>
+                  <td><Link href={`/cases/${q.case_id}`} onClick={(e) => e.stopPropagation()}>{q.case_ref}</Link>
+                    <div className="small muted">{say(q.case_type)}</div></td>
+                  <td data-label="Ships" className="nowrap">{day(q.requested_ship_date)}</td>
+                  <td data-label="Customer">{q.customer_name}</td>
+                  <td data-label="Question" className="wide"><span className={`tag ${q.trigger === "HIGH_AMOUNT" ? "risk" : "wait"}`}>
+                    {say(q.trigger)}</span><div className="small">{q.question_text}</div></td>
+                  <td data-label="Who answers" className="small">{say(q.required_role)}</td>
+                  <td data-label="At stake" className="num">{usd(q.amount_at_stake)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       ) : null}
+      {data && data.length > 0 ? <Pager {...paged} noun="questions" /> : null}
     </>
   );
 }

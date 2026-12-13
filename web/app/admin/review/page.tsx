@@ -1,7 +1,8 @@
 "use client";
 import Link from "next/link";
 import { useState } from "react";
-import { Problem, useApi } from "@/components/Load";
+import { Problem, Skeleton, useApi } from "@/components/Load";
+import { useToast } from "@/components/Toast";
 import { post } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { day, say, when } from "@/lib/format";
@@ -17,10 +18,10 @@ type Review = { generated_at: string; period: string; roles_from: string; direct
 
 export default function ReviewPage() {
   const { roles } = useAuth();
-  const { data, error, reload } = useApi<Review>("/api/admin/access-review");
+  const { data, error, loading, reload } = useApi<Review>("/api/admin/access-review");
   const [note, setNote] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
-  const [done, setDone] = useState<string | null>(null);
+  const toast = useToast();
   if (!roles.includes("ADMIN")) return <div className="panel"><p>The access review is for admins.</p></div>;
   const month = data ? new Date(`${data.period}-01T12:00:00`).toLocaleDateString("en-US", { month: "long", year: "numeric" }) : "";
   const hint = note.trim().length < 3 ? "Add a note to confirm." : null;
@@ -34,6 +35,7 @@ export default function ReviewPage() {
         </div>
       </div>
       <Problem text={error} />
+      {loading && !data ? <Skeleton rows={8} /> : null}
       {data && data.roles_from !== "keycloak" ? (
         <p className="notice wait">Roles below are as of each person&apos;s last sign-in, not read from Keycloak
           {data.directory_problem ? `: ${data.directory_problem}` : " (the directory is not configured)"}.</p>
@@ -49,18 +51,18 @@ export default function ReviewPage() {
             ) : <p className="muted">No dormant accounts, single holders or mixed duties found.</p>}
           </section>
           <div className="panel table-wrap">
-            <table>
+            <table className="cards">
               <thead><tr><th>Person</th><th>Roles</th><th>Customers</th><th>Can approve</th><th>Last sign-in</th></tr></thead>
               <tbody>
                 {data.people.map((p) => (
                   <tr key={p.user_id} className={p.active ? "" : "muted"}>
                     <td><strong>{p.name}</strong>{p.active ? null : <span className="tag">Off</span>}<br />
                       <span className="small muted">{p.email}</span></td>
-                    <td>{p.roles.map(say).join(", ") || <span className="muted">None</span>}</td>
-                    <td>{p.customers === "all" ? `All ${data.customers_total}` : p.customer_count}</td>
-                    <td className="small">{Object.keys(p.can).length ? Object.entries(p.can).map(([a, v]) => (
+                    <td data-label="Roles">{p.roles.map(say).join(", ") || <span className="muted">None</span>}</td>
+                    <td data-label="Customers">{p.customers === "all" ? `All ${data.customers_total}` : p.customer_count}</td>
+                    <td data-label="Can approve" className="small wide">{Object.keys(p.can).length ? Object.entries(p.can).map(([a, v]) => (
                       <div key={a}>{data.actions[a]}: {v}</div>)) : <span className="muted">Nothing</span>}</td>
-                    <td>{p.pending ? "Not yet" : p.last_seen_at ? day(p.last_seen_at) : "Unknown"}</td>
+                    <td data-label="Last sign-in">{p.pending ? "Not yet" : p.last_seen_at ? day(p.last_seen_at) : "Unknown"}</td>
                   </tr>
                 ))}
               </tbody>
@@ -72,13 +74,12 @@ export default function ReviewPage() {
             <input id="rn" value={note} maxLength={500} onChange={(e) => setNote(e.target.value)}
                    placeholder="What you checked and anything you changed" />
             <Problem text={problem} />
-            {done ? <p className="notice ok" role="status">{done}</p> : null}
             <div className="row" style={{ marginTop: "0.75rem" }}>
               <button disabled={!!hint} onClick={async () => {
                 setProblem(null);
                 try {
                   const r = await post<{ flags: number }>("/api/admin/access-review/confirm", { note });
-                  setDone(`Confirmed with ${r.flags} flag${r.flags === 1 ? "" : "s"} noted. The snapshot you reviewed is kept.`);
+                  toast(`Confirmed with ${r.flags} flag${r.flags === 1 ? "" : "s"} noted. The snapshot you reviewed is kept.`);
                   setNote("");
                   reload();
                 } catch (e) { setProblem((e as Error).message); }

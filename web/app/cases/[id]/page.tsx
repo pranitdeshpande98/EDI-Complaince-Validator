@@ -2,7 +2,8 @@
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useState } from "react";
-import { Problem, useApi } from "@/components/Load";
+import { Problem, Skeleton, useApi } from "@/components/Load";
+import { useToast } from "@/components/Toast";
 import { CaseChat } from "@/components/CaseChat";
 import { PriceLadder } from "@/components/PriceLadder";
 import { StatusTag } from "@/components/Tags";
@@ -28,6 +29,7 @@ type Detail = {
   decisions: { decision: string; recommended_action: string | null; reason: string | null; display_name: string;
                decided_at: string }[];
   history: { from_status: string | null; to_status: string; actor_type: string; actor_id: string; reason: string | null;
+             actor_name?: string | null;
              at: string }[];
   two_person_usd: string;
 };
@@ -46,6 +48,16 @@ function passage(text: string): string {
     .trim();
 }
 
+/** One history entry in plain words: the status it reached, who did it, and why. */
+function historyLine(h: Detail["history"][number]): { status: string; who: string } {
+  const who = h.actor_type === "USER" ? (h.actor_name ?? h.actor_id) : h.actor_type === "AGENT" ? "The analysis"
+    : "The system";
+  const stage = h.reason?.match(/^stage (\w+) -> (\w+)$/);
+  if (stage) return { status: say(stage[2]), who: `${who}, moved on from ${say(stage[1]).toLowerCase()}` };
+  const why = h.reason ? plain(h.reason).replace(/^[A-Z_]+$/, (code) => say(code).toLowerCase()) : "";
+  return { status: say(h.to_status), who: why ? `${who}, ${why}` : who };
+}
+
 const CHECK_WORDS: Record<string, string> = {
   recipient_approved: "Goes to an approved contact", template_used: "Uses an approved template",
   numbers_in_text_match_tools: "Every number comes from the approved case", no_cost_leak: "No cost or internal wording",
@@ -58,13 +70,14 @@ export default function CasePage() {
   const { data, error, reload } = useApi<Detail>(`/api/cases/${id}`);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const toast = useToast();
 
   async function act(fn: () => Promise<unknown>, done?: (r: any) => string | null) {
-    setBusy(true); setProblem(null); setMessage(null);
+    setBusy(true); setProblem(null);
     try {
       const r = await fn();
-      setMessage(done ? done(r) : null);
+      const msg = done ? done(r) : null;
+      if (msg) toast(msg);
       reload();
     } catch (e) {
       setProblem((e as Error).message);
@@ -73,8 +86,7 @@ export default function CasePage() {
     }
   }
 
-  if (error) return <Problem text={error} />;
-  if (!data) return <p className="muted">Loading…</p>;
+  if (!data) return error ? <Problem text={error} /> : <Skeleton rows={10} kind="panel" />;
   const c = data.case;
   const diag = data.diagnoses[0];
   const open = data.questions.filter((q) => q.status === "OPEN");
@@ -94,7 +106,6 @@ export default function CasePage() {
         <div><span>Lines in question</span><strong>{data.lines.length}</strong></div>
       </div>
       <Problem text={problem} />
-      {message ? <div className="notice ok" role="status">{message}</div> : null}
       <div className="case-grid">
         <div>
           <section className="panel" aria-labelledby="prices">
@@ -126,14 +137,18 @@ export default function CasePage() {
           <CaseChat caseId={c.case_id} />
           <section className="panel" aria-labelledby="history">
             <h2 id="history">History</h2>
-            <table>
-              <tbody>
-                {data.history.map((h, i) => (
-                  <tr key={i}><td className="small muted">{when(h.at)}</td><td className="small">{say(h.to_status)}</td>
-                    <td className="small muted">{h.actor_id}{h.reason ? `: ${h.reason}` : ""}</td></tr>
-                ))}
-              </tbody>
-            </table>
+            <ol className="timeline">
+              {data.history.map((h, i) => {
+                const l = historyLine(h);
+                return (
+                  <li key={i}>
+                    <span className="muted">{when(h.at)}</span>
+                    <strong>{l.status}</strong>
+                    <span className="muted">{l.who}</span>
+                  </li>
+                );
+              })}
+            </ol>
           </section>
         </div>
         <aside className="panel" aria-labelledby="steps">

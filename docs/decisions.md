@@ -4,6 +4,7 @@ Newest first. Each entry: decision, reason.
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-12-13 | Dashboard polish before 6c: kept the existing identity (navy sidebar, Public Sans, blue and red accents, the price bar) and fixed layout and flow: drawer menu below 1024 px, tables as cards on phones, paging and sorting in the browser (lists are capped at 500), placeholders, toasts, no browser dialogs | Reviewers also work from tablets and phones; a 400-row page was unusable; a redesign would have cost more than it gave |
 | 2026-12-13 | Built 6b: one database function (`iam.customers_for`) decides a person's customers for the API and the digest; sales reps get every customer through `iam.roles.all_customers` | One definition, enforced by row-level security; no copy of the rule in code |
 | 2026-12-13 | Roles stay read-only in the dashboard; a read-only Keycloak client (view-users) gives current roles to the digest, admin screen and access review; without it the digest only dry-runs | The standard setup: one place to change roles; the app cannot grant itself access |
 | 2026-12-13 | Admins turn a person's access to this application off or on with a note; their Keycloak account is untouched and nobody can turn off their own access | Quick removal without needing Keycloak rights; no accidental lock-out |

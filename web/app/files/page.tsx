@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
-import { Problem, useApi } from "@/components/Load";
+import { Problem, Skeleton, useApi } from "@/components/Load";
+import { useToast } from "@/components/Toast";
 import { post } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { day, when } from "@/lib/format";
@@ -103,8 +104,8 @@ function Decide({ issue, done }: { issue: Issue; done: (msg: string) => void }) 
 export default function FilesPage() {
   const { roles } = useAuth();
   const [state, setState] = useState("open");
-  const { data, error, reload } = useApi<Issue[]>(`/api/files/issues?state=${state}`);
-  const [message, setMessage] = useState<string | null>(null);
+  const { data, error, loading, reload } = useApi<Issue[]>(`/api/files/issues?state=${state}`);
+  const toast = useToast();
   const allowed = ["EDI_IT", "ADMIN"].some((r) => roles.includes(r));
 
   if (!allowed) {
@@ -120,13 +121,13 @@ export default function FilesPage() {
         </div>
       </div>
       <div className="filters">
-        <select aria-label="Show" value={state} onChange={(e) => { setState(e.target.value); setMessage(null); }}>
+        <select aria-label="Show" value={state} onChange={(e) => setState(e.target.value)}>
           <option value="open">Waiting for a decision</option>
           <option value="done">Decided</option>
         </select>
       </div>
-      {message ? <p className="notice" role="status">{message}</p> : null}
       <Problem text={error} />
+      {loading && !data ? <Skeleton rows={6} kind="panel" /> : null}
       {data && data.length === 0 ? (
         <div className="panel"><p className="muted">{state === "open" ? "No files are waiting. Everything that " +
           "arrived was placed." : "No decisions yet."}</p></div>
@@ -143,7 +144,7 @@ export default function FilesPage() {
           <Facts i={i} />
           {i.status === "OPEN" || i.status === "WAITING_FOR_RESEND" ? (
             <Decide key={`${i.issue_id}-${i.status}`} issue={i} done={(m) => {
-              setMessage(m);
+              toast(m);
               reload();
               window.dispatchEvent(new Event("files-changed"));      // the count in the navigation
             }} />

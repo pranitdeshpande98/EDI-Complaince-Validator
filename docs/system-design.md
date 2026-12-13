@@ -439,7 +439,7 @@ Everything runs locally with one docker compose up; each local component has a n
 | Auth | Keycloak (OIDC) | Cognito or SSO |
 | Email | Mailpit | SES |
 | Observability | OpenTelemetry, Prometheus, Grafana | Managed equivalents |
-| Frontend | Next.js review dashboard | Same |
+| Frontend | Next.js review dashboard, responsive from phone to desktop | Same |
 | CI/CD | GitHub Actions: tests, evals, security tests | Same plus deploy |
 
 **Repository.** github.com/pranitdeshpande98/EDI-Complaince-Validator. The repo holds docs/ (this design, decisions, specs) and a CLAUDE.md with the key rules, so later sessions start from the same decisions.

@@ -4,6 +4,8 @@ Newest first. Each entry: decision, reason.
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-12-13 | Dashboard is a thin Next.js client: OIDC code + PKCE in the browser, token in session storage, every screen an API call; no server-side data access or Next API routes | Row-level security stays the only gate on what a person sees; nothing to keep in sync |
+| 2026-12-13 | The dashboard shows plain words, never codes: root causes, stages and checks map to sentences; evidence passages are shown as plain text | Reviewers are Sales and AR, not EDI specialists |
 | 2026-12-13 | A batch loader writes cases (with each line's agent input) to Postgres; the API never re-parses files | Parsing 28k files took 8 minutes on Windows; a pickle cache only halved it |
 | 2026-12-13 | Every DB operation runs as its component role via SET LOCAL ROLE with app.customer_ids; nested scopes are refused | Row-level security is the isolation boundary; a nested scope reset the customer list |
 | 2026-12-13 | v_comms_case filters by iam.allowed() explicitly | A view runs with its owner's rights; a superuser owner bypasses row-level security |

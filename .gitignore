@@ -31,3 +31,4 @@ data/.cache/
 .DS_Store
 .idea/
 .vscode/
+e2e/shots/

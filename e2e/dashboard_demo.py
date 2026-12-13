@@ -1,0 +1,95 @@
+"""End-to-end demo: a real browser signs in through Keycloak and works one case from analysis to a sent email.
+
+Needs the stack running (Keycloak, Postgres with cases loaded, the API, the dashboard) and Playwright:
+
+    uv run --with playwright python e2e/dashboard_demo.py --password <KC_DEMO_PASSWORD>
+
+It signs in as riley (sales rep), opens the smallest new case, analyses it, approves the conclusion, asks for a
+customer email with a note that includes a credit offer, checks the offer is listed as left out, sends the
+email, then signs in as pat (pricing manager) and approves the memory suggestion. Screenshots go to --shots.
+"""
+from __future__ import annotations
+
+import argparse
+import re
+from pathlib import Path
+
+from playwright.sync_api import Page, expect, sync_playwright
+
+
+def sign_in(page: Page, base: str, user: str, password: str) -> None:
+    page.goto(base)
+    page.get_by_role("button", name="Sign in").click()
+    page.locator("#username").fill(user)
+    page.locator("#password").fill(password)
+    page.locator("#kc-login").click()
+    expect(page.get_by_role("heading", name="Needs your input")).to_be_visible(timeout=20_000)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--base", default="http://localhost:3000")
+    ap.add_argument("--password", required=True)
+    ap.add_argument("--shots", type=Path, default=Path("e2e/shots"))
+    ap.add_argument("--chrome", default=None, help="path to a Chrome binary (default: Playwright's Chromium)")
+    a = ap.parse_args()
+    a.shots.mkdir(parents=True, exist_ok=True)
+    with sync_playwright() as p:
+        browser = p.chromium.launch(executable_path=a.chrome, args=["--no-proxy-server"])
+        page = browser.new_context(viewport={"width": 1440, "height": 1000}).new_page()
+
+        sign_in(page, a.base, "riley", a.password)
+        expect(page.locator("table, .panel").first).to_be_visible(timeout=20_000)      # loaded, not "Loading…"
+        page.screenshot(path=a.shots / "1_queue.png", full_page=True)
+
+        page.get_by_role("link", name="Cases").click()
+        page.get_by_label("Status").select_option("NEW")
+        expect(page.locator("tbody tr").first).to_be_visible()
+        page.screenshot(path=a.shots / "2_cases.png")
+        # the smallest new case stays under the sales rep's approval limit
+        rows = page.locator("tbody tr")
+        amounts = [float(re.sub(r"[^0-9.]", "", rows.nth(i).locator("td").last.inner_text()) or 0)
+                   for i in range(rows.count())]
+        pick = min((v, i) for i, v in enumerate(amounts) if v > 5)[1]
+        rows.nth(pick).locator("a").click()
+        expect(page.get_by_role("heading", name="Customer price against ours")).to_be_visible()
+
+        page.get_by_role("button", name="Analyse this case").click()
+        expect(page.get_by_role("heading", name="Why the prices differ")).to_be_visible(timeout=60_000)
+        page.screenshot(path=a.shots / "3_analysed.png", full_page=True)
+
+        page.get_by_role("button", name="Approve conclusion").click()
+        expect(page.get_by_text("Conclusion approved.")).to_be_visible()
+        page.get_by_label("What the customer should hear").fill(
+            "Our price applies on your order date. Offer them a credit of $50 to keep them happy.")
+        page.get_by_label("Suggest remembering this").check()
+        page.get_by_label("Why (optional)").fill("Buyer prefers email over calls")
+        page.get_by_role("button", name="Draft the email").click()
+        expect(page.get_by_text("Left out of your note")).to_be_visible(timeout=30_000)
+        expect(page.locator(".draft")).not_to_contain_text("credit")
+        page.screenshot(path=a.shots / "4_draft.png", full_page=True)
+
+        page.get_by_role("button", name="Send email").click()
+        expect(page.get_by_text("Email sent.")).to_be_visible()
+        page.screenshot(path=a.shots / "5_sent.png", full_page=True)
+
+        page.get_by_role("link", name="Before billing").click()
+        expect(page.locator(".deadline")).to_be_visible(timeout=20_000)
+        expect(page.locator("tbody tr").first).to_be_visible()
+        page.screenshot(path=a.shots / "6_billing.png")
+
+        page.get_by_role("button", name="Sign out").click()
+        page.wait_for_url(re.compile(r".*"), timeout=10_000)
+        sign_in(page, a.base, "pat", a.password)
+        page.get_by_role("link", name="What we learned").click()
+        expect(page.get_by_text("Buyer prefers email over calls")).to_be_visible()
+        page.screenshot(path=a.shots / "7_memory.png", full_page=True)
+        page.get_by_role("button", name="Approve").first.click()
+        page.get_by_label("Show").select_option("ACTIVE")
+        expect(page.get_by_text("Buyer prefers email over calls")).to_be_visible()
+        print("demo passed; screenshots in", a.shots)
+        browser.close()
+
+
+if __name__ == "__main__":
+    main()

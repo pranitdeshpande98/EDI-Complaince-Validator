@@ -260,8 +260,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
     @app.get("/api/me")
-    def me(user: User = Depends(get_user)):
-        return {"name": user.name, "email": user.email, "roles": sorted(user.roles), "customers": user.customers}
+    def me(user: User = Depends(get_user), conn=Depends(get_conn)):
+        with scoped(conn, "app_api", user.customers) as cur:
+            cur.execute("SELECT customer_id, name FROM master.customers WHERE customer_id = ANY(%s) ORDER BY name",
+                        (user.customers,))
+            names = {r["customer_id"]: r["name"] for r in cur.fetchall()}
+        return {"name": user.name, "email": user.email, "roles": sorted(user.roles), "customers": user.customers,
+                "customer_names": names}
 
     @app.get("/api/queue")
     def queue(user: User = Depends(get_user), conn=Depends(get_conn)):
@@ -307,9 +312,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         with scoped(conn, "app_api", user.customers) as cur:
             q = {}
             for name, sql in {
-                "lines": "SELECT case_line_id, line_no, material, qty, uom, expected_net, customer_net, sap_net, "
-                         "difference, amount_at_stake, waterfall FROM cases.case_lines WHERE case_id = %s "
-                         "ORDER BY line_no",
+                "lines": "SELECT cl.case_line_id, cl.line_no, cl.material, m.description, cl.qty, cl.uom, "
+                         "cl.expected_net, cl.customer_net, cl.sap_net, cl.difference, cl.amount_at_stake, "
+                         "cl.waterfall FROM cases.case_lines cl LEFT JOIN master.materials m ON m.material = "
+                         "cl.material WHERE cl.case_id = %s ORDER BY cl.line_no",
                 "diagnoses": "SELECT diagnosis_id, case_line_id, attempt, categories, explanation, recommended_action, "
                              "confidence, status, detail, created_at FROM cases.diagnoses WHERE case_id = %s "
                              "ORDER BY created_at DESC",
@@ -332,7 +338,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         for d in q["diagnoses"]:          # the reviewer sees the evidence and numbers, not internal run logs
             detail = d.pop("detail") or {}
             diag = detail.get("diagnosis") or {}
-            d["evidence"] = diag.get("evidence", [])
+            d["evidence"] = [_evidence_view(s, e, c["customer_id"]) for e in diag.get("evidence", [])]
             d["numbers_used"] = diag.get("numbers_used", {})
             d["verdict"] = (detail.get("verdict") or {}).get("verdict")
             d["question"] = diag.get("question")
@@ -451,9 +457,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             memory_id = None
             if body.remember or (d and body.decision != d["recommended_action"] and body.reason):
                 # a candidate only: it becomes memory after a WRITE_MEMORY approval
-                text = (f"Case {c['case_ref']}: reviewer chose {body.decision}"
-                        + (f" (agent recommended {d['recommended_action']})" if d else "")
-                        + (f". Reason: {body.reason}" if body.reason else ""))
+                plain = lambda code: code.replace("_", " ").lower()                      # noqa: E731
+                text = (f"On order {c['po_number']} the reviewer chose to {plain(body.decision)}"
+                        + (f" (the suggestion was to {plain(d['recommended_action'])})"
+                           if d and d["recommended_action"] != body.decision else "")
+                        + (f". Reason: {body.reason}" if body.reason else "."))
                 cur.execute("INSERT INTO memory.memory_items (customer_id, memory_type, content, structured, "
                             "source_case_id, valid_from, status) VALUES (%s,'EPISODIC',%s,%s,%s,%s,'PROPOSED') "
                             "RETURNING memory_id", (c["customer_id"], text, json.dumps({
@@ -666,6 +674,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"intact": broken is None, "first_broken_id": broken}
 
     return app
+
+
+def _evidence_view(s: Settings, ref: dict, customer_id: str) -> dict:
+    """The cited document's title and passage, so the reviewer can read the evidence (same customer or common)."""
+    try:
+        doc = s.index.docs.get(uuid.UUID(ref["doc_id"]))
+        item = s.index._by_chunk.get(uuid.UUID(ref["chunk_id"]))
+    except (ValueError, KeyError, AttributeError):
+        doc, item = None, None
+    if doc is None or doc.customer_id not in (None, customer_id):
+        return {**ref, "title": "Document not available", "text": None}
+    text = item.chunk.content if item else None
+    return {**ref, "title": doc.title, "doc_key": doc.doc_key,
+            "text": text[:600] + ("…" if text and len(text) > 600 else "") if text else None}
 
 
 def _partner_of(conn, customer_id: str) -> str | None:

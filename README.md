@@ -18,7 +18,7 @@ or deal that proves the correct price, and asks a reviewer what to do.
 | 0 · Foundation | Repo, Docker Compose, schema + migrations, configs, synthetic data generator, labels, CI | ✅ |
 | 1 · Ingestion and tools | Parsers, matching, calculator, waterfall, hypothesis tester, early warning | ✅ |
 | 2 · Root cause and evidence | Indexing, evidence search, root-cause and judge agents, human-in-the-loop | ✅ built · LLM eval needs an API key |
-| 3 · Price-sheet review + hand-written cases | Sheet checks, anomaly model, sheet review agent, 20 hand-written held-out cases | ✅ built · LLM run pending |
+| 3 · Price-sheet review + hand-written cases | Sheet checks, anomaly model, sheet review agent, 20 hand-written held-out cases | ✅ |
 | 4–6 | Billing check and comms, dashboard, memory, hardening | planned |
 
 ### Phase 3 (price-sheet review and hand-written cases)
@@ -33,10 +33,35 @@ or deal that proves the correct price, and asks a reviewer what to do.
   codes). Each picks a real clean line and rewrites what the customer sent with formulas, so it works for
   any seed. Drafts to be reviewed and extended with real patterns.
 
-| Check (seed 7) | Result |
+**Results with OpenAI (gpt-6.1-terra, seed 42):**
+
+| Check | Result |
 | --- | --- |
-| Seeded price-sheet errors caught (34 across 5 types) | 100%, 0 high-severity false flags |
-| Hand-written cases, tools-only baseline | 18 / 20 (the 2 misses need reasoning beyond exact matches) |
+| Seeded price-sheet errors caught (34 across 5 types) | **100%** (6/6 big change, 8/8 expired allowance, 4/4 missing tariff, 7/7 overlapping dates, 9/9 unknown ship-to) |
+| High-severity false flags | **0** |
+| Anomaly flags (WARN) | 16 candidates, 4 dismissed by the agent with a reason, 12 kept for Sales |
+| Sheet review cost | **$0.0075** per customer review, 0 agent failures |
+| Hand-written held-out cases | **16 / 20** (80%), $0.0133 per case |
+
+What the hand-written run showed (the cases were never used to tune prompts):
+
+- **HW-001** (missing tariff plus one cent) and **HW-002** (two allowances not taken) are real gaps. No
+  hypothesis matches exactly, and the agent called both customer errors instead of naming the cause or
+  asking. The tester checks one allowance at a time and needs an exact match.
+- **HW-009** was a harness bug. The base line was ordered in eaches, but the case formula wrote a case price
+  into it. Base lines must now be ordered in the sheet's price UOM.
+- **HW-007** escalated correctly. On that line the blank-ship-to price happened to equal the "D240 not
+  taken" price, so two explanations matched exactly. The case now uses a line without a ship-to row.
+- The OpenAI result equalled the tools-only baseline case for case: the agent follows the hypothesis tester
+  closely. After the two harness fixes, the baseline scores 18 / 20 on seed 42.
+
+Fixes after the run:
+
+- The sheet numbers check only accepted numbers from the candidate rows, so numbers the agent took from price
+  history or documents counted as unmatched (reported 38%). It now accepts any number a tool returned and
+  prints the ones that match nothing.
+- A clean row with stacked allowances was flagged as an anomaly on every sheet version it carried over to.
+  Rows unchanged from the last approved sheet are no longer re-flagged (16 anomaly candidates → 4).
 
 A hand-written case found a real gap: lines with an allowance code or UOM unknown to the partner config
 used to pass as clean; they now escalate (`UNKNOWN_EDI_PATTERN`).

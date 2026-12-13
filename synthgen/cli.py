@@ -48,6 +48,8 @@ def generate(cfg: GenConfig, out: Path) -> dict:
         if p.exists():
             shutil.rmtree(p)
         p.mkdir(parents=True)
+        if sub in ("inbox/edi", "inbox/sap_exports", "inbox/price_sheets", "documents"):
+            (p / ".gitkeep").touch()          # these folders are kept in git; do not show them as deleted
 
     edi = out / "inbox" / "edi"
     ctrl = 0

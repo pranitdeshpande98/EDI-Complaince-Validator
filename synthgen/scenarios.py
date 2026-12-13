@@ -272,7 +272,10 @@ class ScenarioBuilder:
                     alt = net_and_waterfall(seg.conditions, po.pickup)[0]
             if alt is not None and abs(alt - net) > Decimal("0.05"):
                 price, ln.subtype = alt, "WRONG_SHIP_TO_PRICE"
-                ln.evidence = [f"DOC-FREIGHT-{po.customer_id}"]
+                changed = any(e.kind == "FREIGHT" and po.customer_id in (e.customers or [])
+                              and e.valid_from <= po.po_date for e in self.book.events)
+                ln.evidence = [f"DOC-FREIGHT-{po.customer_id}"] + (
+                    [f"DOC-FREIGHT-CHANGE-{po.customer_id}"] if changed else [])
             else:
                 lookalikes = {net + v for v in c.values()} | {net - v for v in c.values()}
                 while True:

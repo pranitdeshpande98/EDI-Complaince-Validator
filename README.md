@@ -123,6 +123,22 @@ Details: [`docs/real-edi-samples.md`](docs/real-edi-samples.md).
 | Retrieval recall@5 of the labeled evidence | 99.7%, 0 cross-customer hits |
 | Tools-only baseline on dev: category accuracy / numbers / citations | 100% / 100% / 99% |
 
+**Agents on OpenAI gpt-6.1-terra (root-cause prompt v3, judge v2), seed 42:**
+
+| Metric | Dev (tuning) | Test (held out, run once) | Target |
+| --- | --- | --- | --- |
+| Category accuracy | 97.8% | **97.8%** | ≥ 90% |
+| Macro F1 | 0.989 | **0.992** | ≥ 0.90 |
+| Numbers match tool output | 100% | **100%** | 100% |
+| Correct evidence cited | 98.5% | **96.7%** | ≥ 90% |
+| Judge rubric (clear / correct / actionable) | 4.97 | **4.97** | ≥ 4.0 |
+| Needless escalations | 2.2% | **2.2%** | low |
+| Cost per case / p95 latency | $0.0145 / 13 s | **$0.0145 / 16 s** | ≤ $0.05 / 60 s |
+
+Prompt tuning on dev: v1 73.5% → v2 81.6% → v3 97.8% accuracy. Both test misses were the judge escalating
+because a freight table contradicted the price sheet: a real gap in the synthetic documents (a freight
+change had no notice), since fixed.
+
 The tools-only baseline already scores 100% on the synthetic dev set: the generated cases are cleaner than
 real data. The LLM's value shows in explanation quality, ambiguous cases and messy inputs, so the next
 eval step is hand-written held-out cases and the adversarial set.

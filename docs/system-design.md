@@ -56,21 +56,52 @@ The AI reasons and explains; code calculates and parses; people decide.
 4. **Least privilege everywhere.** Each agent has its own context, tool allowlist and database role. Customer isolation is enforced by the database, not by prompts.
 5. **Configuration over code.** Condition types, partner rules, thresholds and settlement (off-invoice or bill-back) are versioned configuration.
 6. **Everything is traceable.** Each diagnosis records the model, prompt version, config version, tool calls and evidence used.
+7. **When in doubt, a person decides.** If a step fails, data is missing or ambiguous, or an agent cannot act or cannot verify its own answer, the system never picks a default, retries silently or drops the item. It stops that item, keeps everything already done, and puts the decision in front of a person with what was tried, why it stopped, and the options. This holds for every component: file routing, parsing, matching, pricing, agents, e-mail and billing.
 
 ## Data sources and interfaces
 
-All input arrives as files in two folders, local now and S3 prefixes later, behind one storage interface.
+All input arrives as files, local folders now and S3 prefixes later, behind one storage interface. Cleo drops
+every 850 / 875 into one landing folder; a router files each purchase order under its customer. Each customer
+also has its own documents folder. Folders are named by SAP customer number, never by name, because names change.
 
 ```
 data/
-├── inbox/                  incoming data to process
-│   ├── edi/                raw 850 / 875 X12 (copy routed from Cleo)
-│   ├── sap_exports/        ABAP CSV exports
-│   └── price_sheets/       Sales price Excel versions
-└── documents/              reference documents
-    ├── _common/            tariff notices, freight tables, pricing policy
-    └── <customer>/         partner_guide/, agreements/, deals/
+├── landing/                         every raw 850 / 875 from Cleo arrives here
+├── customers/
+│   └── <sap_customer_no>/           e.g. 100101 (NorthStar Grocers - South)
+│       ├── edi/<yyyy>/<mm>/         routed EDI, one purchase order per file
+│       └── documents/               partner guide, agreements, deal letters, price-change letters
+├── common/
+│   └── documents/                   tariff notices, freight tables, pricing policy (all customers)
+├── inbox/
+│   ├── sap_exports/                 ABAP CSV exports
+│   └── price_sheets/                Sales price Excel versions (one workbook, all customers)
+├── archive/<yyyy>/<mm>/             untouched originals exactly as Cleo sent them
+└── quarantine/                      files nobody could place, each with a reason file
 ```
+
+**File arrival and routing (Phase 6).** Today the EDI files sit in one flat inbox folder and the documents are
+already in per-customer folders. Phase 6 adds the router:
+
+1. A file lands in `landing/`. Its SHA-256 is recorded; a file Cleo sends twice is processed once.
+2. The original is copied to `archive/` and never edited.
+3. The ISA sender selects the trading partner. One partner can order for several SAP customers (NorthStar
+   North and South share a sender), and one interchange can hold several purchase orders, so the customer is
+   not decided per file.
+4. For each purchase order (ST…SE), the N1 bill-to and ship-to DUNS map to the SAP customer through EDPAR. The
+   purchase order is written to `customers/<id>/edi/<yyyy>/<mm>/`; an interchange with orders for two customers
+   becomes two files.
+5. Anything that cannot be placed goes to `quarantine/` with a reason, and a question appears in the
+   dashboard's Needs your input queue: unknown sender, DUNS not in EDPAR, broken envelope, a file placed by hand
+   in the wrong customer's folder. A person decides: map the DUNS, assign the customer, ask Cleo to resend, or
+   reject the file. Nothing is dropped or guessed.
+
+**Folders organise; the database protects.** Customer isolation stays enforced by row-level security. Customer
+folders are a second layer: on AWS each customer prefix gets its own S3 permission, so even a router bug
+cannot read another customer's files. Agents never get a storage handle; only ingestion and indexing do.
+
+**On AWS later** the layout maps one to one: one S3 bucket with the same prefixes, an S3 event on
+`landing/` triggers the router (Lambda or a small container), and only the storage layer changes.
 
 | Source | Format and frequency | Key contents | Used by |
 | --- | --- | --- | --- |
@@ -235,13 +266,15 @@ A case pauses for a person in two ways: the agent asks when it is unsure, and fi
 | Sheet anomaly | Price up 18% for one customer; intended? |
 | Memory conflict | New case contradicts a stored fact about the customer |
 
+**When the system cannot act, a person decides.** Errors and dead ends become questions, never silent defaults: a file that cannot be routed or parsed, a purchase order with no matching customer or price row, an agent that fails or cannot verify its numbers, an e-mail that cannot be sent, a billing check that cannot compare. Each appears in Needs your input with what was tried, why it stopped and the options; the case keeps its state until someone answers.
+
 **Mandatory gates (always a person):** accepting a price conclusion, sending any customer email, approving a price sheet, clearing an invoice, writing long-term memory, marking a Cleo mapping error.
 
 **The reviewer decides whether to act.** The root-cause agent's recommended action (contact customer, fix price sheet, fix Cleo map, release as is, reprice order) is a suggestion, not a decision. The reviewer chooses what to do based on their experience with the customer; choosing to contact the customer is what starts the Comms agent. The reviewer can edit or discard the draft, or decide not to contact the customer at all. The system never sends automatically and never prompts the reviewer to send. When the reviewer chooses differently from the recommendation, the choice and an optional reason are recorded; they tune future recommendations and become memory candidates.
 
 **Mechanism.** The workflow calls a LangGraph interrupt; state is saved by the Postgres checkpointer and the case moves to AWAITING\_HUMAN. The question, options and evidence appear in the dashboard's Needs your input queue, sorted by ship date and dollars at stake. When a person answers, the graph resumes from the saved point. Approval creates a signed, single-use token that the action service requires.
 
-**How users interact.** The dashboard is the only place to decide. Each case has a chat for questions about it, which cannot take actions. Email (Mailpit locally) sends alerts and a daily digest with signed, expiring links that still require login; approvals by email reply are not accepted.
+**How users interact.** The dashboard is the only place to decide. Each case has a chat for questions about it, which cannot take actions. Email (Mailpit locally) sends a daily digest whose links open the dashboard and still require login; approvals by email reply are not accepted.
 
 ## Memory
 
@@ -311,8 +344,8 @@ Nothing fails silently: every failure gets a status, a reason, an audit entry an
 | Idempotency | File SHA-256 unique; one active case per customer + PO + type; idempotency key on every email send; approval tokens single-use by database constraint |
 | Concurrency | lock\_version on cases; a stale approval gets "case changed, refresh" |
 | Transient errors | Retry with exponential backoff, at most 3 attempts |
-| Bad files | Moved to quarantine, status FAILED with reason, EDI/IT notified |
-| Invalid agent output | Re-asked once, then ERROR |
+| Bad files | Moved to quarantine with a reason, status FAILED, and a question for EDI/IT in Needs your input; a person decides to fix, resend or reject |
+| Invalid agent output | Re-asked once, then the case goes to a person with what the agent tried; never a guessed answer |
 | Repeated failure | dead\_letters table, visible in the dashboard with a Retry button |
 | LLM outage | Primary and fallback model behind a circuit breaker; if both fail, cases wait in WAITING\_FOR\_LLM and an alert is sent |
 | Prompt and model versioning | Prompts stored as versioned files; each agent run records model, prompt version and config version; a prompt change triggers the eval suite |
@@ -390,8 +423,8 @@ Everything runs locally with one docker compose up; each local component has a n
 | LLM | Provider interface: small local model via Ollama for development, hosted API for evals and demos | Bedrock or hosted API |
 | ML | scikit-learn (Isolation Forest, gradient boosting) | Same |
 | Database | PostgreSQL 16 + pgvector in Docker | RDS |
-| Files | data/inbox, data/documents | S3 prefixes |
-| Trigger | File watcher | S3 events to the job queue |
+| Files | data/landing, data/customers/<id>, data/common, archive, quarantine | One S3 bucket, same prefixes, a permission per customer prefix |
+| Trigger | File watcher on data/landing | S3 event on landing/ to the router |
 | Auth | Keycloak (OIDC) | Cognito or SSO |
 | Email | Mailpit | SES |
 | Observability | OpenTelemetry, Prometheus, Grafana | Managed equivalents |
@@ -412,7 +445,7 @@ The full scope is built in seven phases over about 16 weeks part-time; each phas
 | 3 · Price-sheet review | 8–9 | Sheet diff, anomaly model, sheet review agent | Seeded-error recall 90% |
 | 4 · Billing check and comms | 10–11 | Deduction-risk scoring, billing workflow, comms agent, email outbox with Mailpit | Zero leakage in tests |
 | 5 · Dashboard, auth and memory | 12–14 | Next.js dashboard, Keycloak roles and limits, approvals, long-term memory, observability | End-to-end demo works |
-| 6 · Hardening and release | 15–16 | Security tests, held-out evals, documentation, README and demo video | All CI thresholds met |
+| 6 · Hardening and release | 15–16 | Landing-folder router with per-customer EDI folders, archive and quarantine; adversarial and security tests (including routing cases); held-out evals; documentation, README and demo video | All CI thresholds met; every unroutable file reaches a person |
 
 The owner reviews and approves each phase before the next one starts. AWS deployment is decided after phase 6.
 

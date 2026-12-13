@@ -22,6 +22,9 @@ data/master/
 data/labels/
 data/eval/
 data/quarantine/
+data/models/
+data/outbox/
+data/.cache/
 !data/**/.gitkeep
 
 # OS / editors

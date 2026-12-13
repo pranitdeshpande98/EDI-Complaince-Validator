@@ -1,4 +1,4 @@
-.PHONY: setup up up-llm down migrate generate generate-small eval-tools eval-retrieval eval-baseline eval-dev eval-test eval-dev-claude eval-dev-groq test test-db lint fmt clean-data
+.PHONY: setup up up-llm down migrate generate generate-small eval-billing eval-comms eval-tools eval-retrieval eval-baseline eval-dev eval-test eval-dev-claude eval-dev-groq test test-db lint fmt clean-data
 
 setup:
 	uv sync
@@ -20,6 +20,12 @@ generate:
 
 generate-small:
 	uv run synthgen --out data --seed 42 --days 14 --pos-per-day 40
+
+eval-billing:
+	uv run edi-price-eval-billing --data data
+
+eval-comms:
+	uv run edi-price-eval-comms --data data
 
 eval-tools:
 	uv run edi-price-eval-tools --data data

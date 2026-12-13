@@ -126,3 +126,53 @@ def test_pg_evidence_search_is_scoped_by_rls(conn, dataset, database_url):
     from edi_price.evidence.index import ScopeError
     with pytest.raises(ScopeError):
         store.search("", "tariff", date(2026, 12, 1))
+
+
+def test_action_tokens_are_single_use_and_outbox_is_idempotent(conn):
+    """Approvals as app_api, the action as svc_action, both under row-level security for the case customer."""
+    from datetime import UTC, datetime, timedelta
+
+    from edi_price.actions.pg_store import PgActionStore
+    from edi_price.actions.service import ActionError, Approval, OutboxRow, TokenRow, token_hash
+    c, a, b = conn
+    uid, case_id, contact, draft = uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    with c.cursor() as cur:                                   # fixtures as the owner
+        cur.execute("INSERT INTO iam.users (user_id, external_sub, email, display_name) VALUES (%s,%s,%s,'R')",
+                    (uid, f"sub-{uid}", f"{uid}@x.example"))
+        cur.execute("INSERT INTO cases.cases (case_id, case_ref, customer_id, case_type, status) "
+                    "VALUES (%s,%s,%s,'BLOCKED_ORDER','APPROVED')", (case_id, f"C-{case_id.hex[:8]}", a))
+        cur.execute("INSERT INTO master.customer_contacts (contact_id, customer_id, name, email, contact_role, "
+                    "is_approved) VALUES (%s,%s,'Buyer','buyer@x.example','BUYER',true)", (contact, a))
+        cur.execute("INSERT INTO outbound.email_drafts (draft_id, case_id, customer_id, contact_id, template_id, "
+                    "subject, body, status) VALUES (%s,%s,%s,%s,'PRICE_DISCREPANCY','s','b','APPROVED')",
+                    (draft, case_id, a, contact))
+    now = datetime.now(UTC)
+    appr = Approval(uuid.uuid4(), "SEND_EMAIL", draft, a, None, "rev", None, now)
+    good, old = "tok-good-" + uuid.uuid4().hex, "tok-old-" + uuid.uuid4().hex
+    cur = _as_role(c, "app_api", [a])
+    store = PgActionStore(c, {"rev": uid})
+    store.add_approval(appr, TokenRow(token_hash(good), appr.approval_id, "SEND_EMAIL", draft, now + timedelta(minutes=15)))
+    appr2 = Approval(uuid.uuid4(), "SEND_EMAIL", draft, a, None, "rev", None, now)
+    store.add_approval(appr2, TokenRow(token_hash(old), appr2.approval_id, "SEND_EMAIL", draft, now - timedelta(minutes=1)))
+    cur.execute("COMMIT")
+
+    cur = _as_role(c, "svc_action", [a])
+    assert store.use_token(token_hash(good), "SEND_EMAIL", draft, now).customer_id == a
+    with pytest.raises(ActionError, match="already used"):
+        store.use_token(token_hash(good), "SEND_EMAIL", draft, now)
+    with pytest.raises(ActionError, match="expired"):
+        store.use_token(token_hash(old), "SEND_EMAIL", draft, now)
+    with pytest.raises(ActionError, match="unknown"):
+        store.use_token(token_hash("never-issued"), "SEND_EMAIL", draft, now)
+    row = OutboxRow(uuid.uuid4(), draft, a, f"idem-{draft}", "buyer@x.example", "QUEUED")
+    first = store.outbox_add(row)
+    again = store.outbox_add(OutboxRow(uuid.uuid4(), draft, a, f"idem-{draft}", "buyer@x.example", "QUEUED"))
+    assert first.outbox_id == again.outbox_id                 # same key: no second outbox row
+    first.status, first.provider_msg_id, first.sent_at = "SENT", "m1", now
+    store.outbox_mark_sent(first)
+    assert store.outbox_get(f"idem-{draft}").status == "SENT"
+    cur.execute("COMMIT")
+
+    cur = _as_role(c, "svc_action", [b])                      # another customer's context sees nothing
+    assert store.outbox_get(f"idem-{draft}") is None
+    cur.execute("ROLLBACK")

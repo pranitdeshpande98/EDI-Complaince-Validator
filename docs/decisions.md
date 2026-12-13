@@ -4,6 +4,14 @@ Newest first. Each entry: decision, reason.
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-12-13 | Billing check flags every over-billed line; the rule score only ranks them (HIGH at $250 expected deduction) | A score threshold would hide real money at risk |
+| 2026-12-13 | Customer deduction rates use only deductions dated before each billing run, smoothed toward 50% | No future data in a score |
+| 2026-12-13 | Block factor is learned from history, not fixed | The generator's factor must not leak into the rules |
+| 2026-12-13 | ML model excludes lines with no customer history; drift on customer_rate is reported, not hidden | Warm-up lines carry only the prior; the rate moves by design |
+| 2026-12-13 | AR deductions are a SAP export (inbox/sap_exports/ar_deductions_*.csv) | The system reads only files |
+| 2026-12-13 | Comms policy checks are code; a failing draft gets one re-ask, then the run stops | Same pattern as the other agents |
+| 2026-12-13 | Approval tokens are bound to the exact draft content | An edit after approval needs a new approval |
+| 2026-12-13 | Comms leakage is tested with canaries in data Comms must never see, scanned in every model message | A policy check alone cannot prove isolation |
 | 2026-12-12 | Tester checks every pair of allowances not taken, and accepts a hypothesis within the 1-cent tolerance when nothing matches exactly | Hand-written HW-001/HW-002 showed both gaps |
 | 2026-12-12 | HW-001 and HW-002 moved to `split: dev`; held-out accuracy is reported on the remaining cases | The tester changed after the held-out run missed them |
 | 2026-12-12 | Agent eval skips mapping errors on superseded PO versions | Same rule as the tools eval; nothing is left to diagnose on the old version |

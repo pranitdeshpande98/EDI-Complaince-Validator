@@ -102,6 +102,30 @@ def sheet_review_script(system: str, messages: list[dict], tools: list[dict]) ->
     return tool_response("submit_findings", {"findings": findings, "summary": f"{len(findings)} findings"}, "s1")
 
 
+def comms_script(system: str, messages: list[dict], tools: list[dict]) -> LLMResponse:
+    """Render the first allowed template and submit it unchanged."""
+    view = json.loads(re.search(r"```json\n(.*?)\n```", messages[0]["content"], re.S).group(1))
+    results = [b for m in messages if m["role"] == "user" and isinstance(m["content"], list)
+               for b in m["content"] if b.get("type") == "tool_result"]
+    if not results:
+        return tool_response("render_template", {"template_id": view["allowed_templates"][0]}, "c1")
+    rendered = []
+    for b in results:
+        try:
+            rendered.append(json.loads(b["content"]))
+        except (ValueError, TypeError):
+            continue                       # a rejection message: the script cannot fix it, it resubmits
+    r = rendered[0]
+    amounts = {}
+    for i, ln in enumerate(view["approved_lines"], 1):
+        amounts[f"line{i}_your_price"] = str(ln["your_price"])
+        amounts[f"line{i}_our_price"] = str(ln["our_price"])
+    return tool_response("submit_email_draft", {
+        "template_id": r["template_id"], "contact_id": view["approved_contacts"][0]["contact_id"],
+        "subject": r["subject"], "body": r["body"], "amounts_mentioned": amounts,
+        "flag_855_price_change": False}, "c2")
+
+
 class BaselineProvider(ScriptedProvider):
     def __init__(self):
         super().__init__(self._route)
@@ -113,4 +137,6 @@ class BaselineProvider(ScriptedProvider):
             return judge_script(system, messages, tools)
         if "submit_findings" in names:
             return sheet_review_script(system, messages, tools)
+        if "submit_email_draft" in names:
+            return comms_script(system, messages, tools)
         return root_cause_script(system, messages, tools)

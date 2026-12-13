@@ -63,6 +63,7 @@ def generate(cfg: GenConfig, out: Path) -> dict:
             (edi / po.file_name.replace(".x12", "_resend.x12")).write_text(text, encoding="ascii")
 
     sap_stats = write_exports(sb.pos, master, out, rng)
+    billing_labels = sap_stats.pop("billing_labels")
     write_master_data(master, out, datetime.combine(cfg.end, datetime.min.time()))
     sheet_labels = write_sheets(master, book, out, rng)
     doc_keys = write_documents(master, book, out)
@@ -70,6 +71,7 @@ def generate(cfg: GenConfig, out: Path) -> dict:
     labels = sb.labels()
     _jsonl(out / "labels" / "labels.jsonl", labels)
     _jsonl(out / "labels" / "sheet_labels.jsonl", sheet_labels)
+    _jsonl(out / "labels" / "billing_labels.jsonl", billing_labels)
     clean = _clean_sample(sb, rng, cfg.clean_size)
     _jsonl(out / "labels" / "clean_sample.jsonl", clean)
     dev, test = _eval_split(labels, rng, cfg)

@@ -12,6 +12,8 @@ build/
 .env
 .env.*
 !.env.example
+!web/.env.local.example
+!.env.example
 
 # Generated data (reproducible from the seed: `make generate`)
 data/inbox/edi/*

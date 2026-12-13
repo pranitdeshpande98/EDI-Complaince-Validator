@@ -307,7 +307,7 @@ Boundaries are enforced by the database, the tools and the runtime, not by promp
 
 | Action | Sales rep | Pricing manager | AR analyst | EDI/IT | Admin |
 | --- | --- | --- | --- | --- | --- |
-| View cases (assigned customers) | Yes | Yes | Yes | Yes | Yes |
+| View cases | All customers | Assigned customers | Assigned customers | Assigned customers | Assigned customers |
 | Answer agent questions | Yes | Yes | Yes | Yes | No |
 | Approve price conclusion | Up to $ limit | Yes | No | No | No |
 | Approve customer email | Yes | Yes | No | No | No |
@@ -317,7 +317,14 @@ Boundaries are enforced by the database, the tools and the runtime, not by promp
 | Edit or retire memory | No | Yes | No | Yes | Yes |
 | Manage users and thresholds | No | No | No | No | Yes |
 
-On top of roles: each user sees only assigned customers (row-level security), role dollar limits apply, the person who uploaded a sheet cannot approve its review, and high-value cases need two approvers.
+On top of roles: each user sees only their customers (row-level security), role dollar limits apply, the person who uploaded a sheet cannot approve its review, and high-value cases need two approvers.
+
+**Customer scope per role (Phase 6).** Each role has an `all_customers` setting in `iam.roles`. Sales reps have it on: they see every customer, including customers added later, without anyone assigning them. Every other role sees only the customers an admin assigned (`iam.user_customers`). The setting is configuration, so it can be turned on for another role (for example pricing managers) without code changes. Row-level security is unchanged: the API resolves the person's customer list from their roles and assignments on every request, and the database enforces it. Dollar limits, approvals and the two-person rule do not change with scope.
+
+**Role changes take effect quickly (Phase 6).** Keycloak is the only source of truth for roles and for whether an account is active.
+- Dashboard and API: the role is read from the token on every request. Access tokens live 5 minutes and are refreshed only while the Keycloak session is active, so disabling a user or ending their sessions in Keycloak cuts access within minutes.
+- Batch jobs (the daily digest): before sending, the job asks Keycloak for each person's current roles and enabled status through a dedicated service account that may only read users. Disabled people are skipped. If Keycloak cannot be reached, nothing is sent and an admin gets a question in Needs your input; the job never falls back to a stored copy. `iam.user_roles` keeps only the roles last seen, for the audit trail.
+- Administration: an admin screen in the dashboard lists people, their roles (read from Keycloak) and customer assignments, and changes assignments; every role or customer change is written to the audit log. A monthly access review report lists who can see and approve what, for a manager to confirm.
 
 **Service and agent access.** Each component has its own database role. Ingestion reads only inbox/, indexing only documents/. Each agent's tools run under that agent's role. The Comms role can read only a narrow view of approved case fields, with no cost columns. Only the action service can send email or write memory, and only with a valid approval token.
 
@@ -445,7 +452,7 @@ The full scope is built in seven phases over about 16 weeks part-time; each phas
 | 3 · Price-sheet review | 8–9 | Sheet diff, anomaly model, sheet review agent | Seeded-error recall 90% |
 | 4 · Billing check and comms | 10–11 | Deduction-risk scoring, billing workflow, comms agent, email outbox with Mailpit | Zero leakage in tests |
 | 5 · Dashboard, auth and memory | 12–14 | Next.js dashboard, Keycloak roles and limits, approvals, long-term memory, observability | End-to-end demo works |
-| 6 · Hardening and release | 15–16 | Landing-folder router with per-customer EDI folders, archive and quarantine; adversarial and security tests (including routing cases); held-out evals; documentation, README and demo video | All CI thresholds met; every unroutable file reaches a person |
+| 6 · Hardening and release | 15–16 | Landing-folder router with per-customer EDI folders, archive and quarantine; customer scope per role (sales reps see all customers); live role checks against Keycloak for batch jobs, admin user screen, access review report; adversarial and security tests (including routing cases); held-out evals; documentation, README and demo video | All CI thresholds met; every unroutable file reaches a person |
 
 The owner reviews and approves each phase before the next one starts. AWS deployment is decided after phase 6.
 

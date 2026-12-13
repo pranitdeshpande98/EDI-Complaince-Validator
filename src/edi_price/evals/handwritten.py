@@ -192,6 +192,8 @@ def evaluate_handwritten(data_dir: Path, provider_name: str = "baseline", harnes
 def main() -> None:
     import argparse
     load_dotenv()
+    from edi_price.obs.tracing import setup_tracing
+    setup_tracing("edi-price-eval-handwritten")
     ap = argparse.ArgumentParser(description="Run the hand-written held-out cases")
     ap.add_argument("--data", type=Path, default=Path("data"))
     ap.add_argument("--provider", default="baseline", choices=["baseline", "openai", "anthropic", "groq", "ollama"])

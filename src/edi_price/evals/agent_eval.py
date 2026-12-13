@@ -239,6 +239,8 @@ def main_agents() -> None:
 
     from edi_price.llm.provider import load_dotenv
     load_dotenv()
+    from edi_price.obs.tracing import setup_tracing
+    setup_tracing("edi-price-eval-agents")
     ap = argparse.ArgumentParser(description="Run the agent eval")
     ap.add_argument("--data", type=Path, default=Path("data"))
     ap.add_argument("--split", default="dev", choices=["dev", "test"])

@@ -21,6 +21,7 @@ from pathlib import Path
 from edi_price.agents.context import build_case_input, case_input_to_json
 from edi_price.billing.check import BillingChecker
 from edi_price.ingest.db_loader import load_master
+from edi_price.obs.tracing import setup_tracing, span
 from edi_price.pipeline.early_warning import Pipeline
 from edi_price.store import audit
 from edi_price.store.db import connect, dsn, scoped
@@ -44,9 +45,13 @@ def _priority(amount: Decimal, ship: date | None, today: date) -> Decimal:
 
 
 def load_cases(data_dir: Path, days: int | None = 14, url: str | None = None) -> dict:
-    pipe = Pipeline(data_dir)
-    res = pipe.run()
-    flags = BillingChecker(pipe, early=res["early"]).run_all()
+    with span("pipeline.run") as sp:            # parse files, match, price, early warning and blocked orders
+        pipe = Pipeline(data_dir)
+        res = pipe.run()
+        sp.set_attribute("purchase_orders", len(pipe.pos))
+    with span("billing.check") as sp:
+        flags = BillingChecker(pipe, early=res["early"]).run_all()
+        sp.set_attribute("flags", len(flags))
     latest: dict[tuple, int] = {}
     for (cid, po, v) in pipe.by_key:
         latest[(cid, po)] = max(v, latest.get((cid, po), 0))
@@ -168,11 +173,14 @@ def _write_case(conn, pipe: Pipeline, key: tuple, by_line: dict, today: date, co
 def main() -> None:
     from edi_price.llm.provider import load_dotenv
     load_dotenv()
+    setup_tracing("edi-price-loader")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--data", type=Path, default=Path("data"))
     ap.add_argument("--days", type=int, default=14, help="orders from the last N days (0 = all)")
     a = ap.parse_args()
-    print(json.dumps(load_cases(a.data, a.days or None), indent=2, default=str))
+    with span("cases.load"):
+        out = load_cases(a.data, a.days or None)
+    print(json.dumps(out, indent=2, default=str))
 
 
 if __name__ == "__main__":

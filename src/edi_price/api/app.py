@@ -44,6 +44,7 @@ from edi_price.api.auth import User, current_claims, user_from_claims
 from edi_price.config.models import load_condition_types, load_partner_configs
 from edi_price.domain.state import EmailDraft
 from edi_price.llm.provider import LLMConfig
+from edi_price.obs.tracing import current_trace_id, setup_tracing, span
 from edi_price.store import audit
 from edi_price.store.db import connect, scoped
 
@@ -55,6 +56,8 @@ LATENCY = Histogram("edi_api_latency_seconds", "API latency", ["route"])
 ACTIONS = Counter("edi_actions_total", "Approved actions carried out", ["action"])
 REFUSED = Counter("edi_actions_refused_total", "Actions refused", ["action", "reason"])
 ANALYSES = Counter("edi_case_analyses_total", "Root-cause runs", ["outcome"])
+CHATS = Counter("edi_chat_answers_total", "Case chat answers", ["outcome"])
+CHAT_PER_HOUR = int(os.environ.get("CHAT_MAX_PER_HOUR", "30"))       # per person; keeps model spend bounded
 OPEN_CASES = Gauge("edi_open_cases", "Open cases", ["status"])
 OPEN_USD = Gauge("edi_open_usd_at_stake", "Dollars at stake on open cases")
 OPEN_QUESTIONS = Gauge("edi_open_questions", "Questions waiting for a person")
@@ -148,6 +151,12 @@ def get_user(claims: dict = Depends(current_claims), conn=Depends(get_conn)) -> 
         if not row["is_active"]:
             raise HTTPException(403, "user is disabled")
         user.user_id = row["user_id"]
+        # roles as of this sign-in, for batch jobs (the digest); the token stays the source of truth here
+        cur.execute("SELECT role_code FROM iam.user_roles WHERE user_id = %s", (user.user_id,))
+        if {r["role_code"] for r in cur.fetchall()} != user.roles:
+            cur.execute("DELETE FROM iam.user_roles WHERE user_id = %s", (user.user_id,))
+            cur.execute("INSERT INTO iam.user_roles (user_id, role_code) SELECT %s, role_code FROM iam.roles "
+                        "WHERE role_code = ANY(%s)", (user.user_id, sorted(user.roles)))
         cur.execute("SELECT customer_id FROM iam.user_customers WHERE user_id = %s ORDER BY 1", (user.user_id,))
         user.customers = [r["customer_id"] for r in cur.fetchall()]
     return user
@@ -211,6 +220,10 @@ class DraftEditIn(BaseModel):
     body: str = Field(max_length=4000)
 
 
+class ChatIn(BaseModel):
+    question: str = Field(min_length=2, max_length=500)
+
+
 class MemoryIn(BaseModel):
     content: str = Field(max_length=1000)
     memory_type: Literal["EPISODIC", "SEMANTIC", "PROCEDURAL"] = "SEMANTIC"
@@ -223,6 +236,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     s = settings or Settings()
     app = FastAPI(title="EDI price compliance", version="0.5.0")
     app.state.settings = s
+    if setup_tracing("edi-price-api"):
+        from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+        # route templates only; query strings and bodies are not recorded
+        FastAPIInstrumentor.instrument_app(app, excluded_urls="/metrics,/api/health",
+                                           exclude_spans=["receive", "send"])
     app.add_middleware(CORSMiddleware, allow_origins=os.environ.get("DASHBOARD_ORIGIN", "http://localhost:3000")
                        .split(","), allow_methods=["GET", "POST", "PATCH"], allow_headers=["authorization",
                                                                                          "content-type"])
@@ -355,6 +373,55 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise HTTPException(409, str(e)) from e
         ANALYSES.labels(out["status"]).inc()
         return out
+
+    @app.get("/api/cases/{case_id}/chat")
+    def chat_history(case_id: uuid.UUID, user: User = Depends(get_user), conn=Depends(get_conn)):
+        c = _case_customer(conn, user, case_id)
+        with scoped(conn, "app_api", [c["customer_id"]]) as cur:
+            cur.execute("SELECT m.message_id, m.role, m.content, m.numbers_ok, m.sources, m.created_at, "
+                        "u.display_name FROM cases.chat_messages m JOIN iam.users u ON u.user_id = m.user_id "
+                        "WHERE m.case_id = %s ORDER BY m.created_at, m.role DESC", (case_id,))
+            rows = cur.fetchall()
+        for r in rows:
+            r["sources"] = [_evidence_view(s, e, c["customer_id"]) for e in r["sources"] or []]
+        return _json(rows)
+
+    @app.post("/api/cases/{case_id}/chat")
+    def chat(case_id: uuid.UUID, body: ChatIn, user: User = Depends(get_user), conn=Depends(get_conn)):
+        """Ask about this case. Read only: the answer can point to a step, never take one."""
+        from edi_price.agents.chat import CaseChatTools, run_chat
+        c = _case_customer(conn, user, case_id)
+        with scoped(conn, "app_api", [c["customer_id"]]) as cur:
+            cur.execute("SELECT count(*) AS n FROM cases.chat_messages WHERE user_id = %s AND role = 'USER' AND "
+                        "created_at > now() - interval '1 hour'", (user.user_id,))
+            if cur.fetchone()["n"] >= CHAT_PER_HOUR:
+                raise HTTPException(429, f"limit of {CHAT_PER_HOUR} questions an hour reached; try again later")
+            cur.execute("SELECT role, content FROM cases.chat_messages WHERE case_id = %s ORDER BY created_at DESC, "
+                        "role LIMIT 6", (case_id,))
+            earlier = list(reversed(cur.fetchall()))
+        tools = CaseChatTools(conn, case_id, c["customer_id"], s.index, s.price_store)
+        with s.lock:
+            answer, rec = run_chat(tools, body.question, earlier, s.provider, s.llm)
+        CHATS.labels("ok" if answer.numbers_ok else "fallback").inc()
+        sources = [r.model_dump(mode="json") for r in answer.sources]
+        with scoped(conn, "app_api", [c["customer_id"]]) as cur:
+            cur.execute("INSERT INTO ops.agent_runs (run_id, case_id, customer_id, agent, provider, model, "
+                        "prompt_version, input_tokens, output_tokens, cost_usd, latency_ms, status, trace_id) "
+                        "VALUES (%s,%s,%s,'CHAT',%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                        (rec.run_id, case_id, c["customer_id"], s.agent_provider, rec.model, rec.prompt_version,
+                         rec.input_tokens, rec.output_tokens, rec.cost_usd, rec.latency_ms,
+                         "OK" if rec.status == "OK" else "INVALID_OUTPUT", current_trace_id()))
+            cur.execute("INSERT INTO cases.chat_messages (case_id, customer_id, user_id, role, content) "
+                        "VALUES (%s,%s,%s,'USER',%s)", (case_id, c["customer_id"], user.user_id, body.question))
+            cur.execute("INSERT INTO cases.chat_messages (case_id, customer_id, user_id, role, content, numbers_ok, "
+                        "sources, agent_run_id) VALUES (%s,%s,%s,'ASSISTANT',%s,%s,%s::jsonb,%s) "
+                        "RETURNING message_id, created_at",
+                        (case_id, c["customer_id"], user.user_id, answer.answer, answer.numbers_ok,
+                         json.dumps(sources), rec.run_id))
+            row = cur.fetchone()
+        return _json({"message_id": row["message_id"], "answer": answer.answer, "numbers_ok": answer.numbers_ok,
+                      "sources": [_evidence_view(s, e, c["customer_id"]) for e in sources],
+                      "cost_usd": rec.cost_usd})
 
     @app.post("/api/questions/{question_id}/answer")
     def answer(question_id: uuid.UUID, body: AnswerIn, user: User = Depends(get_user), conn=Depends(get_conn)):
@@ -726,5 +793,12 @@ def main() -> None:
 
     from edi_price.llm.provider import load_dotenv
     load_dotenv()
-    uvicorn.run(create_app(), host=os.environ.get("API_HOST", "127.0.0.1"), port=int(os.environ.get("API_PORT",
+    app = create_app()
+    s: Settings = app.state.settings
+
+    def warm() -> None:     # load documents and price sheets now, not on the first reviewer's click
+        with s.lock, span("api.warm_up"):        # agent runs wait for it instead of loading twice
+            _ = s.index, s.price_store
+    threading.Thread(target=warm, daemon=True).start()
+    uvicorn.run(app, host=os.environ.get("API_HOST", "127.0.0.1"), port=int(os.environ.get("API_PORT",
                                                                                                     "8000")))

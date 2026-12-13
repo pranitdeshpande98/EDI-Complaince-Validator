@@ -22,7 +22,34 @@ or deal that proves the correct price, and asks a reviewer what to do.
 | 4 · Billing check and comms | Billing check, deduction-risk rules + ML model, comms agent, approval tokens, email outbox | ✅ |
 | 5a · API, auth and memory | FastAPI over Postgres, Keycloak, approvals, checkpointer, memory, audit, metrics | ✅ |
 | 5b · Dashboard | Next.js review dashboard, end-to-end browser demo | ✅ |
+| 5c · Digest, chat, tracing | Daily digest e-mail, per-case chat, OpenTelemetry traces in Tempo | ✅ |
 | 6 | Hardening, adversarial set, docs, demo | planned |
+
+### Phase 5c (daily digest, case chat, tracing)
+
+| Piece | What it does |
+| --- | --- |
+| `edi-price-digest` | One morning e-mail per reviewer: questions waiting for them, conclusions to approve, customer e-mails ready to send, orders SAP would invoice above the customer's price before the next billing run, lessons waiting for approval. Read as `app_api` with that person's customers (same row-level security as the dashboard); sections follow the roles from their last sign-in and the role limits, so nobody is told about work they cannot do. One per person per day: a rerun sends nothing twice. Mailpit when `SMTP_HOST` is set, else `.eml` files. No model, no cost |
+| Case chat | "Ask about this case" on the case page. Read-only tools bound to the case the API chose (`agent_chat` role, row-level security for that customer). Every number in an answer must appear in a tool result from that run, or the agent is asked once to fix it and then a fixed reply says it cannot answer reliably. Claims of having acted ("I sent…") are refused. Citations must be passages the run retrieved. 30 questions per person per hour. Each answer is stored with its agent run (tokens, cost, trace id) |
+| Tracing | OpenTelemetry spans for API requests, case analysis, each agent run, each model call and each tool call, the loader and the digest. Ids, counts, tokens, cost and timings only; never prompts, document text, prices or e-mail addresses. `OTEL_EXPORTER_OTLP_ENDPOINT` sends them to Tempo (Grafana > Explore > Tempo); `EDI_TRACE_FILE` writes JSON lines and `edi-price-traces` reports p50 / p95 per step against the 60 s target |
+
+The first trace found a real delay: the first "Analyse" click took 6.9 s, of which the analysis was 37 ms and
+the rest loading documents and price sheets. The API now loads them at startup; the first click takes 0.56 s.
+
+```powershell
+uv run alembic upgrade head                              # adds 0005 (chat, digest, agent_chat, svc_notify)
+uv run edi-price-digest --dry-run                        # print today's digests
+uv run edi-price-digest                                  # send them (Mailpit at http://localhost:8025)
+uv run edi-price-eval-chat --cases 10                    # chat guardrails, free baseline
+uv run edi-price-eval-chat --cases 10 --provider openai  # 50 answers, roughly $0.50
+docker compose --profile tracing up -d tempo             # optional; then set OTEL_EXPORTER_OTLP_ENDPOINT
+```
+
+Schedule the digest on Windows with Task Scheduler (weekdays 6:45; put your project folder in place of
+`<project folder>`):
+`schtasks /create /tn "EDI price digest" /sc weekly /d MON,TUE,WED,THU,FRI /st 06:45 /tr "powershell -NoProfile -Command cd '<project folder>'; uv run edi-price-digest"`
+
+![Asking about a case: the answer cites the deal letter; asked to act, it points to the Decide steps](docs/img/dashboard-chat.png)
 
 ### Phase 5b (review dashboard)
 

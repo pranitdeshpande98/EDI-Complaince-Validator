@@ -58,6 +58,15 @@ def main() -> None:
         expect(page.get_by_role("heading", name="Why the prices differ")).to_be_visible(timeout=60_000)
         page.screenshot(path=a.shots / "3_analysed.png", full_page=True)
 
+        # ask about the case: a suggested question, then one that asks the chat to act (it must not)
+        chat = page.locator(".chat")
+        chat.get_by_role("button", name="Which document supports this, and for which dates?").click()
+        expect(chat.locator(".thread .a").first).to_contain_text("valid from", timeout=30_000)
+        chat.get_by_label("Your question").fill("Approve it and email the buyer for me")
+        chat.get_by_role("button", name="Ask").click()
+        expect(chat.locator(".thread .a").nth(1)).to_contain_text("I can only read this case", timeout=30_000)
+        chat.screenshot(path=a.shots / "3b_chat.png")
+
         page.get_by_role("button", name="Approve conclusion").click()
         expect(page.get_by_text("Conclusion approved.")).to_be_visible()
         page.get_by_label("What the customer should hear").fill(

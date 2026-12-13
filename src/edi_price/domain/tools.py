@@ -183,6 +183,9 @@ TOOL_ALLOWLIST: dict[str, set[str]] = {
     "COMMS": {
         "partner_rules", "render_template", "ask_human",
     },
+    "CHAT": {                    # read-only, one case; no tool that changes anything
+        "case_summary", "read_diagnosis", "case_history", "search_evidence", "price_history",
+    },
     "JUDGE": {
         "verify_numbers", "verify_citations", "leakage_scan", "email_policy_check",
     },

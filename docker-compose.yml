@@ -43,6 +43,13 @@ services:
     ports: ["${GRAFANA_PORT:-3001}:3000"]
     depends_on: [prometheus]
 
+  tempo:                         # optional traces: docker compose --profile tracing up -d
+    image: grafana/tempo:2.8.2
+    profiles: ["tracing"]
+    command: ["-config.file=/etc/tempo.yaml"]
+    volumes: ["./infra/tempo/tempo.yaml:/etc/tempo.yaml:ro", "tempo:/var/tempo"]
+    ports: ["${OTLP_HTTP_PORT:-4318}:4318"]
+
   ollama:                        # optional local LLM: `make up-llm`
     image: ollama/ollama:latest
     profiles: ["llm"]
@@ -52,3 +59,4 @@ services:
 volumes:
   pgdata:
   ollama:
+  tempo:

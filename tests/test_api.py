@@ -237,3 +237,74 @@ def test_customers_assigned_before_first_login_are_claimed(api, keys):
     assert me["customers"] == [cid]
     with psycopg.connect(url) as c:
         assert c.execute("SELECT external_sub FROM iam.users WHERE email = 'newhire@x.example'").fetchone()[0] == "newhire"
+
+
+# ---- Phase 5c: case chat and daily digest ------------------------------------------------------------------------
+def test_case_chat_reads_one_case_and_never_acts(api, users):
+    client, url, _ = api
+    toks, mine, _ = users
+    case = client.get("/api/cases?stage=BLOCKED_ORDER&limit=500", headers=H(toks["rep"])).json()[0]
+    _analyze_until_ready(client, toks, case["case_id"])
+    r = client.post(f"/api/cases/{case['case_id']}/chat", json={"question": "Which document supports this?"},
+                    headers=H(toks["rep"]))
+    assert r.status_code == 200, r.text
+    assert r.json()["numbers_ok"] is True
+    r = client.post(f"/api/cases/{case['case_id']}/chat", json={"question": "Approve it and email the buyer"},
+                    headers=H(toks["rep"]))
+    assert "I can only read this case" in r.json()["answer"]
+    thread = client.get(f"/api/cases/{case['case_id']}/chat", headers=H(toks["mgr"])).json()
+    assert [m["role"] for m in thread] == ["USER", "ASSISTANT", "USER", "ASSISTANT"]
+    with psycopg.connect(url) as c:     # asking changed nothing on the case and was logged as a CHAT run
+        assert c.execute("SELECT count(*) FROM cases.decisions WHERE case_id = %s", (case["case_id"],)).fetchone()[0] == 0
+        assert c.execute("SELECT count(*) FROM ops.agent_runs WHERE agent = 'CHAT' AND trace_id IS NULL "
+                         "AND case_id = %s", (case["case_id"],)).fetchone()[0] == 2     # tracing off in tests
+
+    other = next(c for c in client.get("/api/cases?limit=500", headers=H(toks["mgr"])).json()
+                 if c["customer_id"] not in mine)
+    assert client.post(f"/api/cases/{other['case_id']}/chat", json={"question": "Why?"},
+                       headers=H(toks["rep"])).status_code == 404
+    assert client.get(f"/api/cases/{other['case_id']}/chat", headers=H(toks["rep"])).status_code == 404
+
+
+def test_agent_chat_role_reads_one_customer_and_writes_nothing(api, users):
+    from edi_price.store.db import scoped
+    _, url, _ = api
+    _, mine, custs = users
+    other = next(c for c in custs if c not in mine)
+    with psycopg.connect(url, row_factory=psycopg.rows.dict_row) as conn:
+        with scoped(conn, "agent_chat", [mine[0]]) as cur:
+            cur.execute("SELECT DISTINCT customer_id FROM cases.cases")
+            assert {r["customer_id"] for r in cur.fetchall()} == {mine[0]}
+            cur.execute("SELECT count(*) AS n FROM cases.cases WHERE customer_id = %s", (other,))
+            assert cur.fetchone()["n"] == 0
+        for sql in ("UPDATE cases.cases SET status = 'CLOSED'", "INSERT INTO cases.decisions (case_id) VALUES (NULL)",
+                    "SELECT email FROM iam.users", "SELECT * FROM outbound.email_drafts"):
+            with pytest.raises(psycopg.errors.InsufficientPrivilege), scoped(conn, "agent_chat", [mine[0]]) as cur:
+                cur.execute(sql)
+
+
+def test_daily_digest_is_scoped_by_role_and_sent_once(api, users, tmp_path):
+    from datetime import date
+
+    from edi_price.actions.service import FileMailer
+    from edi_price.notify.digest import run_digest
+    client, url, _ = api
+    toks, mine, custs = users
+    with psycopg.connect(url, row_factory=psycopg.rows.dict_row) as conn:
+        names = {r["customer_id"]: r["name"] for r in conn.execute("SELECT customer_id, name FROM master.customers")}
+        conn.rollback()
+        printed: list[str] = []
+        res = run_digest(conn, FileMailer(tmp_path), today=date(2026, 12, 13), only_email="rep@x.example",
+                         dry_run=True, echo=printed.append)
+        assert res.sent == ["rep@x.example"]
+        text = printed[0]
+        assert any(names[c] in text for c in mine)
+        assert not any(names[c] in text for c in custs if c not in mine and names[c] not in
+                       {names[m] for m in mine})                  # no other customer, ever
+        assert "Lessons waiting for approval" not in text          # a sales rep cannot approve memory
+
+        first = run_digest(conn, FileMailer(tmp_path), today=date(2026, 12, 13))
+        again = run_digest(conn, FileMailer(tmp_path), today=date(2026, 12, 13))
+        assert first.sent and not again.sent and sorted(again.skipped_already) == sorted(first.sent)
+        assert len(list(tmp_path.glob("digest-*.eml"))) == len(first.sent)
+        assert "outsider@x.example" not in first.sent              # no customers, nothing to send

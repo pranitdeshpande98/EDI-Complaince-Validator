@@ -4,6 +4,10 @@ Newest first. Each entry: decision, reason.
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-12-13 | Case chat is read-only and bound to one case by the API; every number in an answer must appear in a tool result from that run, else one re-ask and then a fixed reply | Reviewers act on prices: a plausible invented number is worse than no answer. Actions stay under Decide with approval tokens |
+| 2026-12-13 | The digest reads each person's data as app_api with their customers, sections gated by their roles (as of last sign-in) and role limits; one per person per day | Same isolation as the dashboard; nobody is told about work they cannot do; reruns are safe |
+| 2026-12-13 | Roles are copied from the token to iam.user_roles at each sign-in | Batch jobs need roles without a token; Keycloak stays the source of truth |
+| 2026-12-13 | Tracing off by default; spans carry ids, counts, tokens, cost and timings, never prompts, document text, prices or e-mails | A trace store is not a place for customer data; tests and evals pay nothing |
 | 2026-12-13 | Dashboard is a thin Next.js client: OIDC code + PKCE in the browser, token in session storage, every screen an API call; no server-side data access or Next API routes | Row-level security stays the only gate on what a person sees; nothing to keep in sync |
 | 2026-12-13 | The dashboard shows plain words, never codes: root causes, stages and checks map to sentences; evidence passages are shown as plain text | Reviewers are Sales and AR, not EDI specialists |
 | 2026-12-13 | A batch loader writes cases (with each line's agent input) to Postgres; the API never re-parses files | Parsing 28k files took 8 minutes on Windows; a pickle cache only halved it |

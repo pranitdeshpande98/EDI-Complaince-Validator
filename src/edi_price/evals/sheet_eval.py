@@ -92,6 +92,8 @@ def evaluate_sheets(data_dir: Path, provider_name: str = "baseline", index: Evid
 def main() -> None:
     import argparse
     load_dotenv()
+    from edi_price.obs.tracing import setup_tracing
+    setup_tracing("edi-price-eval-sheets")
     ap = argparse.ArgumentParser(description="Run the price-sheet review eval")
     ap.add_argument("--data", type=Path, default=Path("data"))
     ap.add_argument("--provider", default="baseline", choices=["baseline", "openai", "anthropic", "groq", "ollama"])

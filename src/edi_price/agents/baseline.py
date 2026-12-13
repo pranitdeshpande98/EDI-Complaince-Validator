@@ -137,6 +137,9 @@ class BaselineProvider(ScriptedProvider):
             return judge_script(system, messages, tools)
         if "submit_findings" in names:
             return sheet_review_script(system, messages, tools)
+        if "submit_answer" in names:
+            from edi_price.agents.chat import chat_script
+            return chat_script(system, messages, tools)
         if "submit_email_draft" in names:
             return comms_script(system, messages, tools)
         return root_cause_script(system, messages, tools)

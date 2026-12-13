@@ -102,7 +102,7 @@ def judge(diag: Diagnosis, case: CaseInput, index: EvidenceIndex, candidates: li
         return JudgeVerdict(target_type="DIAGNOSIS", target_id=diag.case_line_id, rule_checks=checks,
                             verdict=Verdict.REVISE, reasons=[f"{c.name}: {c.detail}" for c in failed][:10],
                             revise_instructions="; ".join(f"{c.name}: {c.detail}" for c in failed)[:800]), None
-    system, version = load_prompt("JUDGE")
+    system, version = load_prompt("JUDGE", cfg.prompt_versions.get("JUDGE", "v1"))
     evidence = [{"chunk_id": str(r.chunk_id), "text": f"<untrusted_document>\n{index.chunk(r.chunk_id).content}\n</untrusted_document>"}
                 for r in diag.evidence]
     msg = "\n".join(["Case data:", "```json", dumps(case.for_agent()), "```", "Diagnosis:", "```json",

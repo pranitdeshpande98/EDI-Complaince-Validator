@@ -125,7 +125,7 @@ def user_message(case: CaseInput, revise_instructions: str | None, human_answers
 def run_root_cause(case: CaseInput, case_line_id: uuid.UUID, ev: EvidenceTools, provider: LLMProvider,
                    cfg: LLMConfig, revise_instructions: str | None = None,
                    human_answers: list[dict] | None = None) -> tuple[Diagnosis, RunRecord]:
-    system, version = load_prompt("ROOT_CAUSE")
+    system, version = load_prompt("ROOT_CAUSE", cfg.prompt_versions.get("ROOT_CAUSE", "v1"))
 
     def parse(args: dict) -> Diagnosis:
         refs = []

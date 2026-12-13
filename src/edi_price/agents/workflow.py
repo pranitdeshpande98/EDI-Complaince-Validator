@@ -61,7 +61,8 @@ def _run_dict(rec) -> dict:
 
 
 def build_graph(deps: Deps, checkpointer=None):
-    candidates = [PriceCandidate.model_validate(c) for c in deps.case.candidates]
+    candidates = [PriceCandidate.model_validate({k: v for k, v in c.items() if k != "points_to"})
+                  for c in deps.case.candidates]
     ev = EvidenceTools(deps.index, deps.store, deps.case)
 
     def analyze(state: CaseGraphState) -> dict:

@@ -194,6 +194,7 @@ class LLMConfig:
             for a in self.agents.values():
                 a.model = model
         self.fallback_model = raw.get("fallback_model")
+        self.prompt_versions = raw.get("prompt_versions", {})
         self.pricing = raw.get("pricing_usd_per_mtok", {})
         self.targets = raw.get("targets", {})
 

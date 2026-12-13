@@ -109,8 +109,9 @@ def evaluate_agents(data_dir: Path, split: str = "dev", provider_name: str = "ba
             print(f"  ! {lb['case_key']}: {type(e).__name__}: {str(e)[:120]}")
             continue
         latency.append(time.monotonic() - t)
-        print(f"  {len(rows) + 1:>3}/{len(labels)} {lb['case_key']}: {out.get('status')}")
         q = pending_question(out)
+        shown = f"AWAITING_HUMAN ({(q.get('question') or {}).get('trigger')})" if q else out.get("status")
+        print(f"  {len(rows) + 1:>3}/{len(labels)} {lb['case_key']}: {shown}")
         diag = Diagnosis.model_validate(out["diagnosis"]) if out.get("diagnosis") else None
         verdict = JudgeVerdict.model_validate(out["verdict"]) if out.get("verdict") else None
         cost = sum(r["cost_usd"] or 0 for r in out.get("runs", []))
@@ -234,6 +235,13 @@ def main_agents() -> None:
     rep = evaluate_agents(a.data, a.split, a.provider, a.limit)
     path = _write(rep, a.data, f"agents-{a.provider}-{a.split}")
     print(json.dumps({k: v for k, v in rep.items() if k != "rows"}, indent=2, default=str))
+    misses = [r for r in rep["rows"] if r.get("pred") is not None and r["label"]
+              and (r.get("escalated") or set(r.get("pred") or []) != set(r["label"]))]
+    if misses:
+        print(f"\n{len(misses)} cases not decided correctly (label -> prediction / question):")
+        for r in misses[:40]:
+            q = (r.get("question") or {}).get("text", "")
+            print(f"  {r['case_key']}: {r['label']} -> {r.get('pred')} {('| asked: ' + q[:110]) if r.get('escalated') else ''}")
     print(f"full report: {path}")
 
 

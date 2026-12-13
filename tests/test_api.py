@@ -75,20 +75,22 @@ def H(t):
 
 @pytest.fixture(scope="module")
 def users(api, keys):
-    """rep (SALES_REP), mgr (PRICING_MGR), mgr2 (PRICING_MGR), ar (AR_ANALYST), admin, outsider (no customers)."""
+    """rep (SALES_REP: sees every customer by role), mgr, mgr2 (PRICING_MGR), ar (AR_ANALYST, all customers
+    assigned), lim (AR_ANALYST, half the customers), admin, edi (EDI_IT), outsider (AR_ANALYST, no customers)."""
     client, url, _ = api
     key = keys[0]
     toks = {"rep": token(key, "rep", ["SALES_REP"]), "mgr": token(key, "mgr", ["PRICING_MGR"]),
             "mgr2": token(key, "mgr2", ["PRICING_MGR"]), "ar": token(key, "ar", ["AR_ANALYST"]),
-            "admin": token(key, "admin", ["ADMIN", "PRICING_MGR"]), "outsider": token(key, "outsider", ["SALES_REP"]),
+            "admin": token(key, "admin", ["ADMIN", "PRICING_MGR"]), "outsider": token(key, "outsider", ["AR_ANALYST"]),
+            "lim": token(key, "lim", ["AR_ANALYST"]),
             "edi": token(key, "edi", ["EDI_IT"])}
     for t in toks.values():
         assert client.get("/api/me", headers=H(t)).status_code == 200     # first login creates the user
     with psycopg.connect(url) as c:
         custs = [r[0] for r in c.execute("SELECT DISTINCT customer_id FROM cases.cases ORDER BY 1").fetchall()]
         mine = custs[: len(custs) // 2]
-        for sub in ("rep", "mgr", "mgr2", "ar", "admin"):
-            for cid in (mine if sub == "rep" else custs):
+        for sub in ("lim", "mgr", "mgr2", "ar", "admin"):
+            for cid in (mine if sub == "lim" else custs):
                 c.execute("INSERT INTO iam.user_customers SELECT user_id, %s FROM iam.users WHERE external_sub = %s",
                           (cid, sub))
     return toks, mine, custs
@@ -108,13 +110,16 @@ def test_users_see_only_their_customers(api, users):
     client, _, counts = api
     toks, mine, custs = users
     assert counts["cases_created"] > 20
-    rep_cases = client.get("/api/cases?limit=500", headers=H(toks["rep"])).json()
-    assert rep_cases and {c["customer_id"] for c in rep_cases} <= set(mine)
+    lim_cases = client.get("/api/cases?limit=500", headers=H(toks["lim"])).json()
+    assert lim_cases and {c["customer_id"] for c in lim_cases} <= set(mine)
     assert client.get("/api/cases", headers=H(toks["outsider"])).json() == []
+    rep_cases = client.get("/api/cases?limit=500", headers=H(toks["rep"])).json()   # sales reps: every customer
+    assert {c["customer_id"] for c in rep_cases} - set(mine)
+    assert client.get("/api/me", headers=H(toks["rep"])).json()["all_customers"] is True
     other = next(c for c in client.get("/api/cases?limit=500", headers=H(toks["mgr"])).json()
                  if c["customer_id"] not in mine)
-    assert client.get(f"/api/cases/{other['case_id']}", headers=H(toks["rep"])).status_code == 404
-    assert client.post(f"/api/cases/{other['case_id']}/analyze", headers=H(toks["rep"])).status_code == 404
+    assert client.get(f"/api/cases/{other['case_id']}", headers=H(toks["lim"])).status_code == 404
+    assert client.post(f"/api/cases/{other['case_id']}/analyze", headers=H(toks["lim"])).status_code == 404
 
 
 def _analyze_until_ready(client, toks, case_id):
@@ -197,7 +202,7 @@ def test_memory_needs_approval_and_is_scoped(api, users):
     assert client.post(f"/api/memory/{m['memory_id']}/approve", headers=H(toks["mgr"])).json()["status"] == "ACTIVE"
     other = next(c for c in custs if c not in mine)
     assert client.post(f"/api/memory?customer_id={other}", json={"content": "x"},
-                       headers=H(toks["rep"])).status_code == 404
+                       headers=H(toks["lim"])).status_code == 404
     with psycopg.connect(url) as c:
         row = c.execute("SELECT status, approved_by IS NOT NULL FROM memory.memory_items WHERE memory_id = %s",
                         (m["memory_id"],)).fetchone()
@@ -233,7 +238,7 @@ def test_customers_assigned_before_first_login_are_claimed(api, keys):
     with psycopg.connect(url) as c:
         cid = c.execute("SELECT customer_id FROM master.customers ORDER BY 1 LIMIT 1").fetchone()[0]
     assert assign("newhire@x.example", [cid], False, url) == [cid]
-    t = token(keys[0], "newhire", ["SALES_REP"])                    # email newhire@x.example
+    t = token(keys[0], "newhire", ["AR_ANALYST"])                   # email newhire@x.example (assigned customers)
     me = client.get("/api/me", headers=H(t)).json()
     assert me["customers"] == [cid]
     with psycopg.connect(url) as c:
@@ -263,8 +268,8 @@ def test_case_chat_reads_one_case_and_never_acts(api, users):
     other = next(c for c in client.get("/api/cases?limit=500", headers=H(toks["mgr"])).json()
                  if c["customer_id"] not in mine)
     assert client.post(f"/api/cases/{other['case_id']}/chat", json={"question": "Why?"},
-                       headers=H(toks["rep"])).status_code == 404
-    assert client.get(f"/api/cases/{other['case_id']}/chat", headers=H(toks["rep"])).status_code == 404
+                       headers=H(toks["lim"])).status_code == 404
+    assert client.get(f"/api/cases/{other['case_id']}/chat", headers=H(toks["lim"])).status_code == 404
 
 
 def test_agent_chat_role_reads_one_customer_and_writes_nothing(api, users):
@@ -284,6 +289,29 @@ def test_agent_chat_role_reads_one_customer_and_writes_nothing(api, users):
                 cur.execute(sql)
 
 
+class FakeDirectory:
+    """Keycloak as the tests see it: the roles in each test token, plus whatever a test changes."""
+    ROLES = {"rep": {"SALES_REP"}, "mgr": {"PRICING_MGR"}, "mgr2": {"PRICING_MGR"}, "ar": {"AR_ANALYST"},
+             "lim": {"AR_ANALYST"}, "admin": {"ADMIN", "PRICING_MGR"}, "edi": {"EDI_IT"},
+             "outsider": {"AR_ANALYST"}}
+
+    def __init__(self, down: bool = False, **changes):
+        self.down, self.roles = down, {**self.ROLES, **changes}
+        self.disabled: set[str] = set()
+
+    def access(self, email):
+        from edi_price.iam.keycloak import Access, DirectoryUnavailable
+        if self.down:
+            raise DirectoryUnavailable("Keycloak at http://kc could not be read: connection refused")
+        sub = email.split("@")[0]
+        if sub not in self.roles:
+            return None
+        return Access(sub, sub not in self.disabled, frozenset(self.roles[sub]))
+
+    def console_url(self, kid):
+        return f"http://kc/console/{kid}"
+
+
 def test_daily_digest_is_scoped_by_role_and_sent_once(api, users, tmp_path):
     from datetime import date
 
@@ -291,24 +319,123 @@ def test_daily_digest_is_scoped_by_role_and_sent_once(api, users, tmp_path):
     from edi_price.notify.digest import run_digest
     client, url, _ = api
     toks, mine, custs = users
+    d = FakeDirectory()
     with psycopg.connect(url, row_factory=psycopg.rows.dict_row) as conn:
         names = {r["customer_id"]: r["name"] for r in conn.execute("SELECT customer_id, name FROM master.customers")}
         conn.rollback()
         printed: list[str] = []
-        res = run_digest(conn, FileMailer(tmp_path), today=date(2026, 12, 13), only_email="rep@x.example",
-                         dry_run=True, echo=printed.append)
-        assert res.sent == ["rep@x.example"]
+        res = run_digest(conn, FileMailer(tmp_path), today=date(2026, 12, 13), only_email="lim@x.example",
+                         dry_run=True, echo=printed.append, directory=d)
+        assert res.sent == ["lim@x.example"]
         text = printed[0]
         assert any(names[c] in text for c in mine)
         assert not any(names[c] in text for c in custs if c not in mine and names[c] not in
                        {names[m] for m in mine})                  # no other customer, ever
-        assert "Lessons waiting for approval" not in text          # a sales rep cannot approve memory
+        assert "Lessons waiting for approval" not in text          # an AR analyst cannot approve memory
 
-        first = run_digest(conn, FileMailer(tmp_path), today=date(2026, 12, 13))
-        again = run_digest(conn, FileMailer(tmp_path), today=date(2026, 12, 13))
+        first = run_digest(conn, FileMailer(tmp_path), today=date(2026, 12, 13), directory=d)
+        again = run_digest(conn, FileMailer(tmp_path), today=date(2026, 12, 13), directory=d)
         assert first.sent and not again.sent and sorted(again.skipped_already) == sorted(first.sent)
         assert len(list(tmp_path.glob("digest-*.eml"))) == len(first.sent)
         assert "outsider@x.example" not in first.sent              # no customers, nothing to send
+
+
+def test_digest_uses_current_roles_and_stops_when_keycloak_is_down(api, users, tmp_path):
+    from datetime import date
+
+    from edi_price.actions.service import FileMailer
+    from edi_price.notify.digest import DigestBlocked, run_digest
+    from edi_price.paths import SetupError
+    _, url, _ = api
+    with psycopg.connect(url, row_factory=psycopg.rows.dict_row) as conn:
+        with pytest.raises(SetupError, match="KC_DIRECTORY_CLIENT_SECRET"):          # never guess roles to send
+            run_digest(conn, FileMailer(tmp_path), today=date(2026, 12, 20))
+        with pytest.raises(DigestBlocked):
+            run_digest(conn, FileMailer(tmp_path), today=date(2026, 12, 20), directory=FakeDirectory(down=True))
+        assert not list(tmp_path.glob("*.eml"))                                       # nothing at all was sent
+        alert = conn.execute("SELECT message FROM ops.system_alerts WHERE status = 'OPEN' ORDER BY created_at DESC "
+                             "LIMIT 1").fetchone()
+        assert "not sent" in alert["message"]
+        conn.rollback()
+
+        d = FakeDirectory(ar=set())                    # the AR analyst lost every role in Keycloak
+        d.disabled.add("mgr2")                         # and pricing manager 2 left
+        res = run_digest(conn, FileMailer(tmp_path), today=date(2026, 12, 20), directory=d)
+        assert "mgr2@x.example" in res.disabled_in_keycloak
+        assert "ar@x.example" not in res.sent and "mgr2@x.example" not in res.sent
+        seen = conn.execute("SELECT details FROM ops.audit_log WHERE action = 'ROLE_CHANGE_SEEN' ORDER BY id DESC "
+                            "LIMIT 1").fetchone()["details"]
+        assert seen["now"] == [] and seen["seen_by"] == "digest"
+
+
+def test_admin_manages_customers_and_access(api, users):
+    client, url, _ = api
+    toks, mine, custs = users
+    for who in ("rep", "mgr", "edi", "lim"):
+        assert client.get("/api/admin/users", headers=H(toks[who])).status_code == 403
+    people = client.get("/api/admin/users", headers=H(toks["admin"])).json()
+    assert people["directory"] == "not configured" and len(people["customers"]) == len(custs)
+    lim = next(p for p in people["people"] if p["email"] == "lim@x.example")
+    rep = next(p for p in people["people"] if p["email"] == "rep@x.example")
+    assert rep["all_customers"] and not lim["all_customers"]
+    assert {c["customer_id"] for c in lim["assigned"]} == set(mine)
+
+    other = next(c for c in custs if c not in mine)
+    r = client.put(f"/api/admin/users/{lim['user_id']}/customers", headers=H(toks["admin"]),
+                   json={"customer_ids": [*mine, other], "note": "covers the south region now"})
+    assert r.json()["added"] == [other]
+    assert other in client.get("/api/me", headers=H(toks["lim"])).json()["customers"]
+    assert client.put(f"/api/admin/users/{lim['user_id']}/customers", headers=H(toks["admin"]),
+                      json={"customer_ids": ["999999"], "note": "typo"}).status_code == 422
+
+    admin_id = next(p for p in people["people"] if p["email"] == "admin@x.example")["user_id"]
+    assert client.post(f"/api/admin/users/{admin_id}/access", headers=H(toks["admin"]),
+                       json={"active": False, "note": "test"}).status_code == 409        # not your own access
+    assert client.post(f"/api/admin/users/{lim['user_id']}/access", headers=H(toks["admin"]),
+                       json={"active": False, "note": "left the company"}).json()["changed"]
+    assert client.get("/api/me", headers=H(toks["lim"])).status_code == 403
+    client.post(f"/api/admin/users/{lim['user_id']}/access", headers=H(toks["admin"]),
+                json={"active": True, "note": "came back"})
+    client.put(f"/api/admin/users/{lim['user_id']}/customers", headers=H(toks["admin"]),
+               json={"customer_ids": mine, "note": "back to the north"})
+
+    added = client.post("/api/admin/users", headers=H(toks["admin"]),
+                        json={"email": "new.hire@x.example", "name": "New Hire", "customer_ids": mine[:1],
+                              "note": "starts Monday"})
+    assert added.status_code == 200
+    assert client.post("/api/admin/users", headers=H(toks["admin"]), json={
+        "email": "new.hire@x.example", "name": "Again", "note": "dup"}).status_code == 409
+    with psycopg.connect(url) as c:
+        acts = {r[0] for r in c.execute("SELECT action FROM ops.audit_log WHERE action LIKE 'ACCESS_%'")}
+    assert {"ACCESS_CUSTOMERS_CHANGED", "ACCESS_DISABLED", "ACCESS_ENABLED", "ACCESS_PERSON_ADDED"} <= acts
+
+
+def test_role_change_in_keycloak_is_recorded(api, users, keys):
+    client, url, _ = api
+    assert client.get("/api/me", headers=H(token(keys[0], "mgr2", ["PRICING_MGR", "AR_ANALYST"]))).status_code == 200
+    with psycopg.connect(url) as c:
+        row = c.execute("SELECT details FROM ops.audit_log WHERE action = 'ROLE_CHANGE_SEEN' AND details->>'seen_by' "
+                        "IS NULL ORDER BY id DESC LIMIT 1").fetchone()
+    assert row[0]["before"] == ["PRICING_MGR"] and row[0]["now"] == ["AR_ANALYST", "PRICING_MGR"]
+    client.get("/api/me", headers=H(token(keys[0], "mgr2", ["PRICING_MGR"])))
+
+
+def test_access_review_flags_and_confirmation(api, users):
+    client, url, _ = api
+    toks, _, _ = users
+    assert client.get("/api/admin/access-review", headers=H(toks["mgr"])).status_code == 403
+    rep = client.get("/api/admin/access-review", headers=H(toks["admin"])).json()
+    assert rep["roles_from"] == "last_sign_in" and rep["due"] is True
+    codes = {f["code"] for f in rep["flags"]}
+    assert {"ADMIN_ALSO_APPROVES", "SINGLE_HOLDER", "NO_CUSTOMERS"} <= codes     # admin approves money; one EDI/IT
+    single = {f["person"] for f in rep["flags"] if f["code"] == "SINGLE_HOLDER"}
+    assert "Edi" in single and not single & {"Mgr", "Mgr2"}                     # two pricing managers: no flag
+    sales = next(p for p in rep["people"] if p["email"] == "rep@x.example")
+    assert sales["customers"] == "all" and sales["can"]["SEND_EMAIL"] == "up to $5,000"
+    ok = client.post("/api/admin/access-review/confirm", headers=H(toks["admin"]),
+                     json={"note": "checked; admin will drop pricing approvals"}).json()
+    assert ok["flags"] == len(rep["flags"])
+    assert client.get("/api/admin/access-review", headers=H(toks["admin"])).json()["due"] is False
 
 
 # ---- Phase 6a: files nobody could place reach a person, and the decision is carried out --------------------------
@@ -354,3 +481,27 @@ def test_unplaceable_file_is_decided_by_edi_it(api, users, dataset, tmp_path):
     assert acts == ["FILE_ISSUE_RAISED", "FILE_ISSUE_DECIDED"]
     done = client.get("/api/files/issues?state=done", headers=H(toks["edi"])).json()
     assert any(d["issue_id"] == issue["issue_id"] and d["decided_by"] == "Edi" for d in done)
+
+
+def test_access_review_reads_keycloak_when_configured(api, users):
+    from edi_price.iam.access_review import build
+    _, url, _ = api
+    d = FakeDirectory(mgr2={"AR_ANALYST"})          # changed in Keycloak since mgr2's last sign-in
+    d.disabled.add("ar")
+    with psycopg.connect(url, row_factory=psycopg.rows.dict_row) as conn:
+        rep = build(conn, d)
+    assert rep["roles_from"] == "keycloak"
+    codes = {(f["code"], f["person"]) for f in rep["flags"]}
+    assert ("ROLE_CHANGED_SINCE_SIGN_IN", "Mgr2") in codes and ("DISABLED_IN_KEYCLOAK", "Ar") in codes
+    assert next(p for p in rep["people"] if p["email"] == "mgr2@x.example")["roles"] == ["AR_ANALYST"]
+    with psycopg.connect(url, row_factory=psycopg.rows.dict_row) as conn:
+        down = build(conn, FakeDirectory(down=True))
+    assert down["roles_from"] == "last_sign_in" and "connection refused" in down["directory_problem"]
+
+
+def test_browser_may_send_every_method_the_dashboard_uses(api):
+    client, _, _ = api
+    for method in ("GET", "POST", "PATCH", "PUT"):
+        r = client.options("/api/admin/users/x/customers", headers={
+            "origin": "http://localhost:3000", "access-control-request-method": method})
+        assert r.status_code == 200, method

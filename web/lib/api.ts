@@ -11,7 +11,11 @@ export class ApiError extends Error {
 }
 
 export async function api<T = unknown>(path: string, init: RequestInit = {}): Promise<T> {
-  const user = await userManager().getUser();
+  let user = await userManager().getUser();
+  if (user?.expired) {
+    // access tokens live 5 minutes; renew quietly while the Keycloak session is still valid
+    user = await userManager().signinSilent().catch(() => null);
+  }
   if (!user || user.expired) {
     await userManager().signinRedirect({ state: window.location.pathname });
     throw new ApiError(401, "Signing you in again.");

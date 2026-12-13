@@ -24,7 +24,30 @@ or deal that proves the correct price, and asks a reviewer what to do.
 | 5b · Dashboard | Next.js review dashboard, end-to-end browser demo | ✅ |
 | 5c · Digest, chat, tracing | Daily digest e-mail, per-case chat, OpenTelemetry traces in Tempo | ✅ |
 | 6a · Files | Landing-folder router, per-customer folders, archive and quarantine, "Files to decide" for EDI/IT | ✅ |
-| 6b–6d | Access (sales reps see all customers, live role checks, admin screen), adversarial set and security pass, release | planned |
+| 6b · Access | Sales reps see all customers, live roles from Keycloak, People and access, monthly access review | ✅ |
+| 6c–6d | Adversarial set and security pass, release | planned |
+
+### Phase 6b (who sees what, and how fast changes take effect)
+
+- **Sales reps see every customer**, including customers added later, through a per-role setting
+  (`iam.roles.all_customers`). Other roles see the customers an admin assigned. One database function decides
+  this for the dashboard and the digest, and row-level security enforces it.
+- **Roles live only in Keycloak.** The dashboard shows them with a "Change in Keycloak" link and never changes
+  them. Sign-in tokens last 5 minutes and renew quietly while the Keycloak session is active (30 minutes idle,
+  10 hours at most), so a removed role or disabled account stops working within minutes.
+- **The digest checks Keycloak before sending.** A read-only client (`edi-price-directory`, may only view users;
+  tested that it cannot change anyone) gives current roles. Disabled people get nothing. If Keycloak is down,
+  nothing is sent and admins get an alert.
+- **People and access** (admins): roles, customers, last sign-in; change customers, add someone before their
+  first sign-in, turn someone's access to this app off or on. Each change needs a note and is audited.
+- **Access review** (monthly): who can see and approve what, with flags (dormant accounts, single holders of a
+  role, admins who can also approve money, roles changed in Keycloak); an admin confirms it and the snapshot is
+  kept.
+
+![Access review: three flags, each person's roles, customers and approval limits](docs/img/dashboard-access-review.png)
+
+New `.env` setting: `KC_DIRECTORY_CLIENT_SECRET` (any long random string). Keycloak only reads the realm file
+when its container is created, so recreate it once: `docker compose up -d --force-recreate keycloak`.
 
 ### Phase 6a (file routing; a person decides what cannot be placed)
 

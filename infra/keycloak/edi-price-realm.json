@@ -43,6 +43,18 @@
         "post.logout.redirect.uris": "http://localhost:3000/*"
       },
       "fullScopeAllowed": true
+    },
+    {
+      "clientId": "edi-price-directory",
+      "name": "EDI price: read people and roles (digest, admin screen, access review)",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "${KC_DIRECTORY_CLIENT_SECRET}",
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true,
+      "protocol": "openid-connect"
     }
   ],
   "accessTokenLifespan": 300,
@@ -154,6 +166,18 @@
           "temporary": false
         }
       ]
+    },
+    {
+      "username": "service-account-edi-price-directory",
+      "enabled": true,
+      "serviceAccountClientId": "edi-price-directory",
+      "clientRoles": {
+        "realm-management": [
+          "view-users"
+        ]
+      }
     }
-  ]
+  ],
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 36000
 }

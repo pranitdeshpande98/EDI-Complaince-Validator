@@ -119,6 +119,32 @@ def main() -> None:
         expect(stranger.get_by_text("Waiting for a resend").first).to_be_visible()
         expect(page.get_by_role("link", name="Files to decide")).not_to_contain_text("2")
         page.screenshot(path=a.shots / "9_files_decided.png", full_page=True)
+        expect(page.get_by_role("link", name="People and access")).to_have_count(0)    # admins only
+
+        # an admin changes who sees which customers, then confirms the monthly access review
+        page.get_by_role("button", name="Sign out").click()
+        page.wait_for_url(re.compile(r".*"), timeout=10_000)
+        sign_in(page, a.base, "ada", a.password)
+        page.get_by_role("link", name="People and access").click()
+        alex = page.locator("tr", has_text="alex@demo.example")
+        expect(alex).to_be_visible(timeout=20_000)
+        riley = page.locator("tr", has_text="riley@demo.example")
+        expect(riley).to_contain_text("All customers")                             # sales reps, by role
+        alex.get_by_role("button", name="Change").click()
+        boxes = alex.locator(".pick-grid input[type=checkbox]")
+        boxes.first.uncheck()
+        expect(alex.get_by_text("Add a note to save.")).to_be_visible()
+        alex.get_by_label("Note for the record").fill("Moved Bayou to the new AR analyst")
+        alex.get_by_role("button", name="Save customers").click()
+        expect(alex.get_by_role("button", name="Change")).to_be_visible()
+        page.screenshot(path=a.shots / "10_people.png", full_page=True)
+        page.get_by_role("link", name="Access review").click()
+        expect(page.get_by_role("heading", name=re.compile("to look at|Nothing unusual"))).to_be_visible(timeout=20_000)
+        page.get_by_label("Note for the record").fill("Checked roles and customers; no changes needed")
+        page.get_by_role("button", name="Confirm review").click()
+        expect(page.get_by_role("status")).to_contain_text("Confirmed")
+        expect(page.get_by_role("heading", name="Confirmed this month")).to_be_visible()
+        page.screenshot(path=a.shots / "11_access_review.png", full_page=True)
         print("demo passed; screenshots in", a.shots)
         browser.close()
 

@@ -21,6 +21,7 @@ services:
       KEYCLOAK_ADMIN: ${KEYCLOAK_ADMIN:-admin}
       KEYCLOAK_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD in .env}
       KC_DEMO_PASSWORD: ${KC_DEMO_PASSWORD:?set KC_DEMO_PASSWORD in .env (demo users' password)}
+      KC_DIRECTORY_CLIENT_SECRET: ${KC_DIRECTORY_CLIENT_SECRET:?set KC_DIRECTORY_CLIENT_SECRET in .env (read-only directory client)}
     ports: ["${KEYCLOAK_PORT:-8080}:8080"]
     volumes: ["./infra/keycloak:/opt/keycloak/data/import:ro"]
 

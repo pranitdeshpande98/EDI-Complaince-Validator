@@ -39,6 +39,8 @@ Portfolio project on **synthetic data only**.
   (pick-up, only on pick-up orders, and then no ZOKF), C310 (TPR), A260 (advertising), D240
   (freight allowance). Amounts per UOM, no percentages, off-invoice by default.
 - Nine root-cause categories: see `RootCause` in `src/edi_price/domain/state.py`.
+- Customers a person sees: `iam.customers_for(user, roles)`: every customer for a role with
+  `all_customers` (sales reps), else the assigned ones. Roles come only from Keycloak; the app never changes them.
 - One case per customer + PO + PO version, moving through stages
   EARLY_WARNING → BLOCKED_ORDER → BILLING_CHECK.
 

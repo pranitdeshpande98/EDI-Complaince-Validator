@@ -13,8 +13,13 @@ export default function Callback() {
   }, [router]);
   return (
     <div className="center">
-      {error ? <div className="panel login"><h1>Sign-in failed</h1><p>{error}</p><a href="/">Try again</a></div>
-             : <span className="muted">Signing you in…</span>}
+      {error ? (
+        <div className="panel login">
+          <h1>Sign-in did not finish</h1>
+          <p className="muted">{error}</p>
+          <a className="button" href="/">Try again</a>
+        </div>
+      ) : <p className="muted" role="status">Signing you in…</p>}
     </div>
   );
 }

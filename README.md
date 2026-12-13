@@ -128,6 +128,10 @@ Schedule the digest on Windows with Task Scheduler (weekdays 6:45; put your proj
 - **Accessible.** Skip-to-content link, visible keyboard focus, sort order announced to screen readers, motion
   off for people who turn it off in their system settings, 44 px touch targets on phones.
 - **Plain words everywhere,** including the case history (who did what, and why).
+- **A sign-in page that says what the tool does:** the headline, one order line drawn with the same price bar
+  as the app, three plain points, and company sign-in. Stacks to example then sign-in on phones.
+
+![Sign-in page](docs/img/dashboard-sign-in.png)
 
 ![The case list on a phone: one card per order](docs/img/dashboard-phone-cases.png)
 

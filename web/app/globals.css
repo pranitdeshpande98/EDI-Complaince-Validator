@@ -169,7 +169,9 @@ label.check input { width: auto; margin-top: 0.2rem; }
 .deadline span { color: #b9c6d4; }
 
 .center { min-height: 100vh; display: grid; place-items: center; }
-.login { width: min(26rem, 92vw); }
+.login { width: min(28rem, 92vw); }
+.login .button { display: inline-block; margin-top: 0.5rem; }
+a.button { text-decoration: none; }
 .login h1 { margin-bottom: 0.5rem; }
 
 @media (max-width: 1023px) {
@@ -309,3 +311,49 @@ tr.decision-row td { background: #f8fafc; }
 .timeline li:first-child { border-top: 0; }
 @media (max-width: 720px) { .timeline li { grid-template-columns: 1fr; gap: 0.125rem; } }
 .timeline li strong { font-weight: 600; }
+
+/* sign-in: the story on the app's navy, sign-in on paper */
+.login-page { min-height: 100vh; display: grid; grid-template-columns: minmax(0, 3fr) minmax(24rem, 2fr); }
+.login-story { background: var(--ink); color: #dfe6ee; padding: clamp(2rem, 5vw, 4.5rem); display: flex; align-items: center; }
+.login-story-inner { width: 100%; max-width: 38rem; margin-inline: auto; display: flex; flex-direction: column; gap: 2rem; }
+.login-brand { color: #fff; font-weight: 700; font-size: var(--fs-1); }
+.login-story h1 { color: #fff; font-size: clamp(1.75rem, 3.2vw, 2.75rem); font-weight: 700; letter-spacing: -0.02em; line-height: 1.12;
+  max-width: 22ch; text-wrap: balance; }
+.login-example { margin: 0; width: 100%; background: #26354a; border: 1px solid #34465b; border-radius: var(--radius-md); padding: 1.25rem 1.5rem 1.375rem;
+  max-width: 34rem; }
+.login-line-head { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; font-size: var(--fs-0); color: #b9c6d4; }
+.login-line-head span:first-child { color: #fff; font-weight: 600; }
+.login-ladder { position: relative; padding: 1.875rem 0; margin: 0.25rem 0 0.5rem; }
+.login-bar { position: relative; height: 1.75rem; background: #34465b; border-radius: var(--radius-sm); }
+.login-gap { position: absolute; top: 0; bottom: 0; left: 38%; width: 24%;
+  background: repeating-linear-gradient(135deg, #c0485d 0 6px, #e0697c 6px 12px); }
+.login-tick { position: absolute; top: -0.375rem; bottom: -0.375rem; border-left: 2px solid #b9c6d4; }
+.login-tick.theirs { left: 38%; }
+.login-tick.ours { left: 62%; border-left: 3px solid #fff; }
+.login-label { position: absolute; font-size: var(--fs-0); color: #b9c6d4; white-space: nowrap; }
+.login-label strong { color: #fff; font-weight: 650; }
+.login-label.theirs { top: 0; left: 38%; transform: translateX(-50%); }
+.login-label.ours { bottom: 0; left: 62%; transform: translateX(-50%); }
+.login-example figcaption { font-size: var(--fs-0); color: #b9c6d4; }
+.login-example figcaption strong { color: #fff; font-weight: 600; }
+.login-points { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.875rem; }
+.login-points li { padding-left: 1rem; border-left: 2px solid #3f5674; line-height: 1.5; }
+.login-points strong { color: #fff; font-weight: 600; }
+.login-panel { display: grid; place-items: center; padding: clamp(2rem, 5vw, 4rem) clamp(1.5rem, 4vw, 3.5rem); background: var(--paper); }
+.login-panel-inner { width: min(24rem, 100%); }
+.login-panel h2 { font-size: var(--fs-3); font-weight: 700; letter-spacing: -0.01em; margin-bottom: 0.5rem; }
+.login-panel p { margin-bottom: 1.5rem; }
+.login-button { width: 100%; min-height: 3rem; font-size: var(--fs-1); }
+.login-fine { margin: 1.25rem 0 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .login-gap { animation: gap-in 700ms ease-out 200ms both; transform-origin: left; }
+  @keyframes gap-in { from { transform: scaleX(0); } }
+}
+@media (max-width: 900px) {
+  .login-page { grid-template-columns: minmax(0, 1fr); }
+  .login-story { padding: 1.75rem 1.25rem 2rem; }
+  .login-story-inner { gap: 1.5rem; }
+  .login-points { display: none; }                  /* on small screens: the example, then sign-in */
+  .login-panel { place-items: start stretch; padding: 1.75rem 1.25rem 2.5rem; }
+  .login-panel-inner { width: 100%; }
+}

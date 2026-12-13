@@ -5,6 +5,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { ToastProvider } from "@/components/Toast";
 import { api } from "@/lib/api";
 import { Skeleton } from "@/components/Load";
+import { Login } from "@/components/Login";
 import { AuthProvider, useAuth } from "@/lib/auth";
 import { say } from "@/lib/format";
 
@@ -23,20 +24,7 @@ function Gate({ children }: { children: ReactNode }) {
   const path = usePathname();
   if (path === "/callback") return <>{children}</>;
   if (!ready) return <div className="center"><Skeleton rows={3} kind="panel" /></div>;
-  if (!user) {
-    return (
-      <div className="center">
-        <div className="panel login">
-          <h1>EDI price review</h1>
-          <p className="muted">
-            Orders and invoices where the customer&apos;s EDI price differs from our price sheet, with the
-            evidence and a suggested next step. You decide what happens.
-          </p>
-          <button onClick={login}>Sign in</button>
-        </div>
-      </div>
-    );
-  }
+  if (!user) return <Login onSignIn={login} />;
   return <Frame>{children}</Frame>;
 }
 

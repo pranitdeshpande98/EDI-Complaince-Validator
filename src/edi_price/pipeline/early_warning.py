@@ -14,7 +14,7 @@ from edi_price.domain.state import Waterfall
 from edi_price.domain.tools import PriceCandidate
 from edi_price.ingest.registry import FileRegistry
 from edi_price.ingest.sap_exports import BlockedLine, MasterData, read_blocked
-from edi_price.ingest.x12 import X12Error, parse_x12
+from edi_price.ingest.x12 import X12Error, parse_interchange
 from edi_price.matching.parties import ResolvedPO, resolve_po
 from edi_price.matching.sap_match import BlockedMatch, index_pos, match_blocked
 from edi_price.pricing.calculator import CENT, Calculator, UomConverter, customer_net
@@ -33,7 +33,7 @@ class LineResult:
     material: str | None
     stage: str                                   # EARLY_WARNING | BLOCKED_ORDER
     flagged: bool
-    escalate: str | None = None                  # UNKNOWN_PARTY | UNKNOWN_ITEM | NO_PRICE_ROW | EDI_MISSING
+    escalate: str | None = None                  # UNKNOWN_PARTY | UNKNOWN_ITEM | NO_PRICE_ROW | EDI_MISSING | PRICE_NOT_SENT
     expected_net: Decimal | None = None
     customer_net: Decimal | None = None
     sap_net: Decimal | None = None
@@ -70,13 +70,14 @@ class Pipeline:
             if rec.status == "DUPLICATE":
                 continue
             try:
-                parsed = parse_x12(f.read_text(encoding="ascii"), self.partners)
+                parsed_pos = parse_interchange(f.read_text(encoding="ascii", errors="replace"), self.partners)
             except X12Error as e:
                 rec.status, rec.error = "QUARANTINED", str(e)
                 self.quarantined.append((f.name, e.code))
                 continue
             rec.status = "PARSED"
-            self.pos.append(resolve_po(parsed, self.partners[parsed.partner_id], self.md))
+            for parsed in parsed_pos:                  # one file can carry several purchase orders
+                self.pos.append(resolve_po(parsed, self.partners[parsed.partner_id], self.md))
         seen: dict[tuple, int] = {}
         for p in sorted(self.pos, key=lambda p: p.parsed.interchange_at):
             k = (p.customer_id or p.parsed.bill_to_duns, p.parsed.po_number)
@@ -113,6 +114,10 @@ class Pipeline:
                 out.append(LineResult(**base, flagged=True, escalate="UNKNOWN_ITEM"))
                 continue
             raw = next(ln for ln in rpo.parsed.lines if ln.line_no == res.line_no)
+            if raw.unit_price is None:
+                # nothing to compare at order time (partner sends no price); the billing check covers it
+                out.append(LineResult(**base, flagged=False))
+                continue
             header_allowance = any(w.startswith("HEADER_ALLOWANCE") for w in rpo.parsed.warnings)
             if raw.sap_uom is None or header_allowance or any(a.condition_code is None for a in raw.allowances):
                 # a UOM or allowance code the partner config does not know: never guess, ask EDI/IT
@@ -148,6 +153,11 @@ class Pipeline:
             base = dict(customer_id=m.po.customer_id, po_number=m.po.parsed.po_number,
                         po_version=self.versions[id(m.po)], line_no=m.line_no, material=b.material,
                         stage="BLOCKED_ORDER", sap_net=b.net_price, idoc_price=b.customer_expected_price)
+            raw = next(ln for ln in m.po.parsed.lines if ln.line_no == m.line_no)
+            if raw.unit_price is None:
+                # the customer's order carried no price: only SAP's and the IDoc's prices can be compared
+                out.append(LineResult(**base, flagged=True, escalate="PRICE_NOT_SENT"))
+                continue
             ctx = self._context(m.po, m.line_no, b.customer_expected_price)
             if ctx is None:
                 out.append(LineResult(**base, flagged=True, escalate="NO_PRICE_ROW"))

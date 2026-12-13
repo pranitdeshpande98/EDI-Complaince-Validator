@@ -4,6 +4,11 @@ Newest first. Each entry: decision, reason.
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-12-12 | Only off-invoice allowances (handling 02) reduce the customer's net; bill-backs (01) are recorded but not netted | Stater Bros sample sends the same code as both |
+| 2026-12-12 | One file can carry several POs; lines are numbered by position and PO1-01 kept as a reference | US Foods, UNFI and Dot Foods samples |
+| 2026-12-12 | Lines without a price are not checked at order time; blocked orders escalate `PRICE_NOT_SENT` | WinCo sends no price |
+| 2026-12-12 | Repeated N1 parties escalate; a missing bill-to uses the partner's single sold-to | WinCo sends three N1*ST and no bill-to |
+| 2026-12-12 | Any unexpected parse error quarantines the file | Blank PO1-01 crashed the pipeline |
 | 2026-12-12 | Allowance rates are stored as a positive amount off the price, whatever sign the partner sends | A real 875 sample sends `-4.8`; subtracting it raised the customer net |
 | 2026-12-12 | An order-level allowance (G72/SAC before the first line) escalates every line of the PO | Code cannot split a PO-level amount across lines; checking lines without it gives false results |
 | 2026-12-12 | Synthetic 875s follow UCS element positions (G68-05/06, G72-05/06/07) | Matches real implementation guides, so the same configs work on real files |

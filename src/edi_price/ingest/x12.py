@@ -26,17 +26,20 @@ class X12Error(ValueError):
 class ParsedAllowance(BaseModel):
     partner_code: str
     condition_code: str | None          # mapped via partner config; None = unknown code
-    rate: Decimal                       # per `uom`
+    rate: Decimal                       # per `uom`, as a positive amount off the price
     uom: str | None
+    handling: str | None = None         # method of handling as sent (G72-02 / SAC-12), e.g. 02 off invoice, 01 bill back
+    off_invoice: bool = True            # only off-invoice allowances reduce the order's net price
 
 
 class ParsedLine(BaseModel):
-    line_no: int
+    line_no: int                        # position in the transaction (1, 2, ...); partners may leave PO1-01 blank
     qty: Decimal
     uom_raw: str
     sap_uom: str | None                 # via partner uom_map; None = unknown UOM
-    unit_price: Decimal
+    unit_price: Decimal | None          # None = the partner sends no price (e.g. "PRICING NOT SENT")
     price_basis: str | None = None
+    partner_line_id: str | None = None  # PO1-01 as sent, if any
     product_qualifier: str
     product_id: str
     allowances: list[ParsedAllowance] = Field(default_factory=list)
@@ -102,21 +105,35 @@ def _date(value: str | None) -> date | None:
     raise X12Error("BAD_DATE", value)
 
 
-def validate_envelope(segs: list[list[str]]) -> None:
+def validate_envelope(segs: list[list[str]]) -> list[tuple[int, int]]:
+    """Check ISA/GS/GE/IEA and every ST/SE pair; return (start, end) indexes of each transaction set."""
     ids = [s[0] for s in segs]
     if ids[:2] != ["ISA", "GS"] or ids[-2:] != ["GE", "IEA"]:
-        raise X12Error("ENVELOPE", "expected ISA, GS ... GE, IEA")
-    if ids.count("ST") != 1 or ids.count("SE") != 1:
-        raise X12Error("ENVELOPE", "exactly one transaction set per interchange is supported")
-    st, se = ids.index("ST"), ids.index("SE")
-    if int(segs[se][1]) != se - st + 1:
-        raise X12Error("SE_COUNT", f"SE01={segs[se][1]} but {se - st + 1} segments")
-    if segs[se][2] != segs[st][2]:
-        raise X12Error("CONTROL", "SE02 does not match ST02")
-    if int(segs[-2][1]) != 1 or segs[-2][2] != segs[1][6]:
-        raise X12Error("CONTROL", "GE does not match GS")
+        raise X12Error("ENVELOPE", "expected ISA, GS ... GE, IEA (one functional group)")
+    if ids.count("GS") != 1:
+        raise X12Error("ENVELOPE", "more than one functional group per interchange is not supported")
+    sets, start = [], None
+    for i, sid in enumerate(ids):
+        if sid == "ST":
+            if start is not None:
+                raise X12Error("ENVELOPE", "ST without a closing SE")
+            start = i
+        elif sid == "SE":
+            if start is None:
+                raise X12Error("ENVELOPE", "SE without an ST")
+            if int(segs[i][1]) != i - start + 1:
+                raise X12Error("SE_COUNT", f"SE01={segs[i][1]} but {i - start + 1} segments")
+            if segs[i][2] != segs[start][2]:
+                raise X12Error("CONTROL", "SE02 does not match ST02")
+            sets.append((start, i))
+            start = None
+    if not sets or start is not None:
+        raise X12Error("ENVELOPE", "no complete transaction set")
+    if int(segs[-2][1]) != len(sets) or segs[-2][2] != segs[1][6]:
+        raise X12Error("CONTROL", "GE does not match GS or the number of transaction sets")
     if int(segs[-1][1]) != 1 or segs[-1][2] != segs[0][13]:
         raise X12Error("CONTROL", "IEA does not match ISA")
+    return sets
 
 
 def sender_of(text: str) -> tuple[str, str]:
@@ -132,13 +149,31 @@ def find_partner(text: str, configs: dict[str, PartnerConfig]) -> PartnerConfig:
     raise X12Error("UNKNOWN_SENDER", f"{qual}/{sid}")
 
 
+def parse_interchange(text: str, configs: dict[str, PartnerConfig]) -> list[ParsedPO]:
+    """Every purchase order in one interchange. Any unexpected problem quarantines the file (X12Error)."""
+    try:
+        if _isa_end(text) != ISA_LENGTH - 1:
+            raise X12Error("ISA_LENGTH", "ISA segment must be fixed width (106 characters)")
+        segs, _ = _split(text)
+        sets = validate_envelope(segs)
+        cfg = find_partner(text, configs)
+        return [_parse_transaction(segs[0], segs[1], segs[a:b + 1], cfg) for a, b in sets]
+    except X12Error:
+        raise
+    except Exception as e:                      # never crash the pipeline on a malformed file
+        raise X12Error("PARSE_ERROR", f"{type(e).__name__}: {e}") from e
+
+
 def parse_x12(text: str, configs: dict[str, PartnerConfig]) -> ParsedPO:
-    if _isa_end(text) != ISA_LENGTH - 1:
-        raise X12Error("ISA_LENGTH", "ISA segment must be fixed width (106 characters)")
-    segs, _ = _split(text)
-    validate_envelope(segs)
-    cfg = find_partner(text, configs)
-    st = next(s for s in segs if s[0] == "ST")
+    """The single purchase order in an interchange (tests and tools); use parse_interchange for files."""
+    pos = parse_interchange(text, configs)
+    if len(pos) != 1:
+        raise X12Error("ENVELOPE", f"{len(pos)} transaction sets; use parse_interchange")
+    return pos[0]
+
+
+def _parse_transaction(isa: list[str], gs: list[str], segs: list[list[str]], cfg: PartnerConfig) -> ParsedPO:
+    st = segs[0]
     if st[1] != cfg.doc_type:
         raise X12Error("DOC_TYPE", f"partner {cfg.partner_id} sends {cfg.doc_type}, file is {st[1]}")
 
@@ -151,13 +186,23 @@ def parse_x12(text: str, configs: dict[str, PartnerConfig]) -> ParsedPO:
     if not po_number or not po_date:
         raise X12Error("MISSING_ELEMENT", "PO number or date")
     is_revision = (hdr_seg == "BEG" and hdr[1] == "05") or (hdr_seg == "G50" and hdr[1] == "R")
+    warnings: list[str] = []
 
-    n1 = {s[1]: s for s in segs if s[0] == "N1"}
+    n1: dict[str, list[list[str]]] = {}
+    for s in segs:
+        if s[0] == "N1" and len(s) > 1:
+            n1.setdefault(s[1], []).append(s)
 
     def duns(qualifier: str) -> str | None:
-        s = n1.get(qualifier)
+        found = n1.get(qualifier, [])
+        if len(found) > 1:
+            # e.g. a sample with three N1*ST: never pick one silently; the party escalates
+            warnings.append(f"MULTIPLE_N1:{qualifier}")
+            return None
+        s = found[0] if found else None
         return s[4] if s and len(s) > 4 and s[3] == cfg.header.duns_qualifier else None
 
+    bill_to, ship_to = duns(cfg.header.bill_to_qualifier), duns(cfg.header.ship_to_qualifier)
     pick = cfg.pickup_indicator
     pickup = any(s[0] == pick.segment and _ref(s, pick.element) in pick.values for s in segs)
     ship = next((_date(s[2]) for s in segs if (s[0] == "DTM" and s[1] == "010") or (s[0] == "G62" and s[1] == "10")),
@@ -165,17 +210,19 @@ def parse_x12(text: str, configs: dict[str, PartnerConfig]) -> ParsedPO:
 
     lm, am = cfg.lines, cfg.allowances
     lines: list[ParsedLine] = []
-    warnings: list[str] = []
     for s in segs:
         if s[0] == lm.segment:
             uom = _ref(s, lm.uom) or ""
             sap_uom = cfg.uom_map.get(uom)
             if sap_uom is None:
                 warnings.append(f"UNKNOWN_UOM:{uom}")
-            line_no = int(s[1]) if lm.segment == "PO1" else len(lines) + 1
+            raw_price = _ref(s, lm.unit_price)
+            if raw_price is None:
+                warnings.append(f"PRICE_NOT_SENT:{len(lines) + 1}")
             lines.append(ParsedLine(
-                line_no=line_no, qty=_dec(_ref(s, lm.qty), "qty"), uom_raw=uom, sap_uom=sap_uom,
-                unit_price=_dec(_ref(s, lm.unit_price), "unit price"),
+                line_no=len(lines) + 1, partner_line_id=(s[1] or None) if lm.segment == "PO1" else None,
+                qty=_dec(_ref(s, lm.qty), "qty"), uom_raw=uom, sap_uom=sap_uom,
+                unit_price=None if raw_price is None else _dec(raw_price, "unit price"),
                 price_basis=_ref(s, lm.price_basis) if lm.price_basis else None,
                 product_qualifier=_ref(s, lm.product_qualifier) or "", product_id=_ref(s, lm.product_id) or ""))
         elif s[0] == am.segment:
@@ -184,6 +231,7 @@ def parse_x12(text: str, configs: dict[str, PartnerConfig]) -> ParsedPO:
                 warnings.append(f"HEADER_ALLOWANCE:{_ref(s, am.code) or ''}")
                 continue
             code = _ref(s, am.code) or ""
+            handling = _ref(s, am.handling) if am.handling else None
             cond = am.code_map.get(code)
             if cond is None:
                 warnings.append(f"UNKNOWN_ALLOWANCE_CODE:{code}")
@@ -192,17 +240,17 @@ def parse_x12(text: str, configs: dict[str, PartnerConfig]) -> ParsedPO:
                 # partners send allowances as negative (G72*97*02***-4.8) or positive (SAC*A ... 4.80); every
                 # mapped code is an allowance, so store the amount taken off the price
                 rate=abs(_dec(_ref(s, am.rate), "allowance rate")),
-                uom=_ref(s, am.uom)))
+                uom=_ref(s, am.uom), handling=handling,
+                off_invoice=handling is None or handling in am.off_invoice_handling))
     if not lines:
         raise X12Error("NO_LINES", "transaction has no line items")
 
-    isa = segs[0]
     yymmdd, hhmm = isa[9], isa[10]
     return ParsedPO(
         partner_id=cfg.partner_id, partner_config_version=cfg.version, doc_type=cfg.doc_type,
         po_number=po_number, po_date=po_date, is_revision=is_revision,
-        bill_to_duns=duns(cfg.header.bill_to_qualifier), ship_to_duns=duns(cfg.header.ship_to_qualifier),
+        bill_to_duns=bill_to, ship_to_duns=ship_to,
         pickup=pickup, requested_ship_date=ship,
         interchange_at=datetime(2000 + int(yymmdd[:2]), int(yymmdd[2:4]), int(yymmdd[4:]),
                                 int(hhmm[:2]), int(hhmm[2:])),
-        isa_control=isa[13], gs_control=segs[1][6], st_control=st[2], lines=lines, warnings=warnings)
+        isa_control=isa[13], gs_control=gs[6], st_control=st[2], lines=lines, warnings=warnings)

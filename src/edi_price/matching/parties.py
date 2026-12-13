@@ -14,7 +14,12 @@ def resolve_parties(po: ParsedPO, cfg: PartnerConfig, md: MasterData) -> tuple[P
     unknown: list[str] = []
     customer_id = ship_to_id = None
     bt = md.edpar.get((po.bill_to_duns or "", "BT"))
-    if bt is None:
+    if bt is None and po.bill_to_duns is None and len(cfg.sold_to) == 1 \
+            and not any(w.startswith("MULTIPLE_N1:BT") for w in po.warnings):
+        # no bill-to sent (some partners send only ship-to): the sender has exactly one sold-to in SAP
+        customer_id = cfg.sold_to[0].customer_id
+        issues.append("BILL_TO_FROM_PARTNER_CONFIG")
+    elif bt is None:
         unknown.append(po.bill_to_duns or "")
     else:
         customer_id = bt["customer_id"]

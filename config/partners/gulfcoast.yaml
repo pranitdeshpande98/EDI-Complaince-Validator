@@ -35,6 +35,7 @@ allowances:
   code: G72.01
   rate: G72.05
   uom: G72.07
+  handling: G72.02          # 02 off invoice, 01 bill back (bill-backs do not reduce the net)
   code_map:
     TPR: C310
     AD: A260

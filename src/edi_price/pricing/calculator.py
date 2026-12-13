@@ -81,5 +81,7 @@ def customer_net(line: ParsedLine, material: str, conv: UomConverter, price_uom:
     """The customer's net price per price UOM, as stated in the raw EDI: unit price minus allowances."""
     if line.sap_uom is None:
         raise ValueError(f"unknown UOM {line.uom_raw}")
-    net = line.unit_price - sum((a.rate for a in line.allowances), Decimal("0"))
+    if line.unit_price is None:
+        raise ValueError("the partner sent no price for this line")
+    net = line.unit_price - sum((a.rate for a in line.allowances if a.off_invoice), Decimal("0"))
     return conv.price(material, net, line.sap_uom, price_uom) if line.sap_uom != price_uom else money(net)

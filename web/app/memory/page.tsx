@@ -1,7 +1,8 @@
 "use client";
 import Link from "next/link";
 import { useState } from "react";
-import { Problem, useApi } from "@/components/Load";
+import { Problem, Skeleton, useApi } from "@/components/Load";
+import { useToast } from "@/components/Toast";
 import { api, post } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { day, say } from "@/lib/format";
@@ -17,16 +18,17 @@ const TYPES: Record<string, string> = { EPISODIC: "Past decision", SEMANTIC: "Fa
 export default function MemoryPage() {
   const { roles } = useAuth();
   const [status, setStatus] = useState("PROPOSED");
-  const { data, error, reload } = useApi<Item[]>(`/api/memory?status=${status}`);
+  const { data, error, loading, reload } = useApi<Item[]>(`/api/memory?status=${status}`);
+  const toast = useToast();
   const me = useApi<Me>("/api/me");
   const [problem, setProblem] = useState<string | null>(null);
   const [customer, setCustomer] = useState("");
   const [content, setContent] = useState("");
   const canApprove = ["PRICING_MGR", "EDI_IT", "ADMIN"].some((r) => roles.includes(r));
 
-  async function run(fn: () => Promise<unknown>) {
+  async function run(fn: () => Promise<unknown>, done?: string) {
     setProblem(null);
-    try { await fn(); reload(); } catch (e) { setProblem((e as Error).message); }
+    try { await fn(); reload(); if (done) toast(done); } catch (e) { setProblem((e as Error).message); }
   }
 
   return (
@@ -46,6 +48,7 @@ export default function MemoryPage() {
         </select>
       </div>
       <Problem text={error ?? problem} />
+      {loading && !data ? <Skeleton rows={4} kind="panel" /> : null}
       {data && data.length === 0 ? <div className="panel"><p className="muted">Nothing here yet.</p></div> : null}
       {data?.map((m) => (
         <div key={m.memory_id} className="panel">
@@ -57,9 +60,9 @@ export default function MemoryPage() {
           {m.approved_by ? <p className="small muted">Approved by {m.approved_by} on {day(m.approved_at)}.</p> : null}
           {canApprove ? (
             <div className="row">
-              {m.status === "PROPOSED" ? <button onClick={() => run(() => post(`/api/memory/${m.memory_id}/approve`))}>
+              {m.status === "PROPOSED" ? <button onClick={() => run(() => post(`/api/memory/${m.memory_id}/approve`), "Approved. The analysis can use it from now on.")}>
                 Approve</button> : null}
-              {m.status !== "RETIRED" ? <button className="danger" onClick={() => run(() => post(`/api/memory/${m.memory_id}/retire`))}>
+              {m.status !== "RETIRED" ? <button className="danger" onClick={() => run(() => post(`/api/memory/${m.memory_id}/retire`), "Retired. The analysis no longer uses it.")}>
                 Retire</button> : null}
             </div>
           ) : null}
@@ -81,7 +84,7 @@ export default function MemoryPage() {
                       { method: "POST", body: JSON.stringify({ content, memory_type: "SEMANTIC" }) });
             setContent("");
             setStatus("PROPOSED");
-          })}>Suggest</button>
+          }, "Suggested. A pricing manager approves it before it is used.")}>Suggest</button>
         <p className="small muted">{say("PRICING_MGR")}s approve suggestions before the analysis uses them.</p>
       </section>
     </>

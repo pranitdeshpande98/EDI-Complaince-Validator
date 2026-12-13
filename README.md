@@ -25,6 +25,7 @@ or deal that proves the correct price, and asks a reviewer what to do.
 | 5c · Digest, chat, tracing | Daily digest e-mail, per-case chat, OpenTelemetry traces in Tempo | ✅ |
 | 6a · Files | Landing-folder router, per-customer folders, archive and quarantine, "Files to decide" for EDI/IT | ✅ |
 | 6b · Access | Sales reps see all customers, live roles from Keycloak, People and access, monthly access review | ✅ |
+| UI polish | Responsive layout (desktop, tablet, phone), paged and sortable lists, loading placeholders, confirmations | ✅ |
 | 6c–6d | Adversarial set and security pass, release | planned |
 
 ### Phase 6b (who sees what, and how fast changes take effect)
@@ -114,6 +115,21 @@ Schedule the digest on Windows with Task Scheduler (weekdays 6:45; put your proj
 `schtasks /create /tn "EDI price digest" /sc weekly /d MON,TUE,WED,THU,FRI /st 06:45 /tr "powershell -NoProfile -Command cd '<project folder>'; uv run edi-price-digest"`
 
 ![Asking about a case: the answer cites the deal letter; asked to act, it points to the Decide steps](docs/img/dashboard-chat.png)
+
+### Dashboard polish (before 6c)
+
+- **Works on any screen.** A fixed sidebar on desktop; below 1024 px a top bar with a Menu button and a slide-in
+  menu (Escape or a tap outside closes it). On phones every table becomes one card per row.
+- **Long lists are usable.** 25 rows a page with "Showing 1–25 of 412", sortable money and date columns, and a
+  search that waits until you stop typing.
+- **Smooth.** Grey placeholders while a page loads; the current list stays on screen (faded) while a newer one
+  loads; short confirmations in the corner after an action; buttons say why they are disabled.
+- **No browser pop-ups.** "Invoice as is" asks for its reason in a form under the row.
+- **Accessible.** Skip-to-content link, visible keyboard focus, sort order announced to screen readers, motion
+  off for people who turn it off in their system settings, 44 px touch targets on phones.
+- **Plain words everywhere,** including the case history (who did what, and why).
+
+![The case list on a phone: one card per order](docs/img/dashboard-phone-cases.png)
 
 ### Phase 5b (review dashboard)
 

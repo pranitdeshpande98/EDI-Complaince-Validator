@@ -397,8 +397,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "drafts": "SELECT draft_id, template_id, subject, body, status, policy_checks, left_out, "
                           "reviewer_note, created_at FROM outbound.email_drafts WHERE case_id = %s "
                           "ORDER BY created_at DESC",
-                "history": "SELECT from_status, to_status, actor_type, actor_id, reason, at FROM "
-                           "cases.case_transitions WHERE case_id = %s ORDER BY at, id",
+                "history": "SELECT t.from_status, t.to_status, t.actor_type, t.actor_id, t.reason, t.at, "
+                           "u.display_name AS actor_name FROM cases.case_transitions t LEFT JOIN iam.users u "
+                           "ON t.actor_type = 'USER' AND (u.user_id::text = t.actor_id OR u.email = t.actor_id) "
+                           "WHERE t.case_id = %s ORDER BY t.at, t.id",
             }.items():
                 cur.execute(sql, (case_id,))
                 q[name] = cur.fetchall()

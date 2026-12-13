@@ -1,7 +1,8 @@
 "use client";
 import Link from "next/link";
 import { useState } from "react";
-import { Problem, useApi } from "@/components/Load";
+import { Problem, Skeleton, useApi } from "@/components/Load";
+import { useToast } from "@/components/Toast";
 import { api, post } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
 import { day, say, when } from "@/lib/format";
@@ -19,6 +20,7 @@ function missing(note: string, extra?: string | null): string | null {
 }
 
 function Customers({ p, all, done }: { p: Person; all: Customer[]; done: () => void }) {
+  const toast = useToast();
   const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set(p.assigned.map((c) => c.customer_id)));
   const [note, setNote] = useState("");
@@ -39,6 +41,7 @@ function Customers({ p, all, done }: { p: Person; all: Customer[]; done: () => v
       await api(`/api/admin/users/${p.user_id}/customers`,
                 { method: "PUT", body: JSON.stringify({ customer_ids: [...picked], note }) });
       setOpen(false);
+      toast(`Customers updated for ${p.display_name}.`);
       done();
     } catch (e) {
       setProblem((e as Error).message);
@@ -73,6 +76,7 @@ function Customers({ p, all, done }: { p: Person; all: Customer[]; done: () => v
 }
 
 function AccessSwitch({ p, self, done }: { p: Person; self: boolean; done: () => void }) {
+  const toast = useToast();
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
@@ -93,6 +97,8 @@ function AccessSwitch({ p, self, done }: { p: Person; self: boolean; done: () =>
           try {
             await post(`/api/admin/users/${p.user_id}/access`, { active: !turningOff, note });
             setOpen(false);
+            toast(turningOff ? `${p.display_name} can no longer use this application.` :
+                               `${p.display_name} can use this application again.`);
             done();
           } catch (e) { setProblem((e as Error).message); }
         }}>{turningOff ? "Turn off" : "Turn on"}</button>
@@ -105,6 +111,7 @@ function AccessSwitch({ p, self, done }: { p: Person; self: boolean; done: () =>
 }
 
 function AddPerson({ all, done }: { all: Customer[]; done: () => void }) {
+  const toast = useToast();
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [picked, setPicked] = useState<Set<string>>(new Set());
@@ -143,6 +150,7 @@ function AddPerson({ all, done }: { all: Customer[]; done: () => void }) {
           setProblem(null);
           try {
             await post("/api/admin/users", { email, name, customer_ids: [...picked], note });
+            toast(`${name} added. Their role comes from Keycloak at the first sign-in.`);
             setEmail(""); setName(""); setPicked(new Set()); setNote("");
             done();
           } catch (e) { setProblem((e as Error).message); }
@@ -179,7 +187,7 @@ function Alerts() {
 
 export default function AdminPage() {
   const { roles } = useAuth();
-  const { data, error, reload } = useApi<Users>("/api/admin/users");
+  const { data, error, loading, reload } = useApi<Users>("/api/admin/users");
   const me = useApi<{ email: string }>("/api/me");
   if (!roles.includes("ADMIN")) return <div className="panel"><p>People and access is for admins.</p></div>;
   return (
@@ -194,6 +202,7 @@ export default function AdminPage() {
       </div>
       <Alerts />
       <Problem text={error} />
+      {loading && !data ? <Skeleton rows={8} /> : null}
       {data?.directory_problem ? (
         <p className="notice wait">Keycloak could not be read, so roles show as of each person&apos;s last sign-in.
           {" "}{data.directory_problem}</p>
@@ -203,21 +212,21 @@ export default function AdminPage() {
       ) : null}
       {data ? (
         <div className="panel table-wrap">
-          <table>
+          <table className="cards">
             <thead><tr><th>Person</th><th>Roles</th><th>Customers</th><th>Last sign-in</th><th>Access</th></tr></thead>
             <tbody>
               {data.people.map((p) => (
                 <tr key={p.user_id} className={p.is_active ? "" : "muted"}>
                   <td><strong>{p.display_name}</strong><br /><span className="small muted">{p.email}</span></td>
-                  <td>{p.roles.length ? p.roles.map(say).join(", ") : <span className="muted">None</span>}
+                  <td data-label="Roles" className="wide">{p.roles.length ? p.roles.map(say).join(", ") : <span className="muted">None</span>}
                     {p.keycloak_enabled === false ? <><br /><span className="tag risk">Disabled in Keycloak</span></> : null}
                     <br />{p.keycloak_url
                       ? <a className="small" href={p.keycloak_url} target="_blank" rel="noreferrer">Change in Keycloak</a>
                       : <span className="small muted">{p.pending ? "Not in Keycloak yet" : "As of last sign-in"}</span>}
                   </td>
-                  <td><Customers p={p} all={data.customers} done={reload} /></td>
-                  <td>{p.pending ? <span className="muted">Not yet</span> : p.last_seen_at ? day(p.last_seen_at) : "Unknown"}</td>
-                  <td>{p.is_active ? "On" : <span className="tag">Off</span>}<br />
+                  <td data-label="Customers" className="wide"><Customers p={p} all={data.customers} done={reload} /></td>
+                  <td data-label="Last sign-in">{p.pending ? <span className="muted">Not yet</span> : p.last_seen_at ? day(p.last_seen_at) : "Unknown"}</td>
+                  <td data-label="Access" className="wide">{p.is_active ? "On" : <span className="tag">Off</span>}<br />
                     <AccessSwitch p={p} self={p.email === me.data?.email} done={reload} /></td>
                 </tr>
               ))}

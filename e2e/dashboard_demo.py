@@ -46,7 +46,11 @@ def main() -> None:
         page.get_by_label("Status").select_option("NEW")
         expect(page.locator("tbody tr").first).to_be_visible()
         page.screenshot(path=a.shots / "2_cases.png")
-        # the smallest new case stays under the sales rep's approval limit
+        # the smallest new case stays under the sales rep's approval limit: sort by money, smallest first
+        sort = page.get_by_role("button", name=re.compile("^At stake"))
+        sort.click()                                                   # largest first
+        sort.click()                                                   # smallest first
+        expect(page.locator("th[aria-sort=ascending]")).to_have_count(1)
         rows = page.locator("tbody tr")
         amounts = [float(re.sub(r"[^0-9.]", "", rows.nth(i).locator("td").last.inner_text()) or 0)
                    for i in range(rows.count())]
@@ -79,7 +83,7 @@ def main() -> None:
         page.screenshot(path=a.shots / "4_draft.png", full_page=True)
 
         page.get_by_role("button", name="Send email").click()
-        expect(page.get_by_text("Email sent.")).to_be_visible()
+        expect(page.locator(".toast").get_by_text("Email sent.")).to_be_visible()
         page.screenshot(path=a.shots / "5_sent.png", full_page=True)
 
         page.get_by_role("link", name="Before billing").click()

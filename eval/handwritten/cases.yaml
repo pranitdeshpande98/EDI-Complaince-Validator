@@ -68,9 +68,10 @@ cases:
   - id: HW-007
     title: Freight allowance (D240) not taken
     author: draft-claude
-    needs: {d240: true}
+    needs: {d240: true, ship_to_row: false}
     edi: {unit_price: "expected + D240"}
     expected: [[EXPIRED_OR_MISSING_ALLOWANCE]]
+    why: "ship_to_row false: on a ship-to row, the blank-ship-to price can equal this one by chance, and then escalating is right."
 
   - id: HW-008
     title: Pick-up order where the customer still pays freight

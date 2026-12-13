@@ -4,6 +4,10 @@ Newest first. Each entry: decision, reason.
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-12-12 | Hand-written result recorded as 16 / 20 (OpenAI); HW-001 and HW-002 stay as known gaps, not fixed against the held-out cases | Changing the tester to pass them would turn them into development cases |
+| 2026-12-12 | ANOMALY is flagged only on rows that are new or changed since the last approved sheet | An approved, unchanged row was already reviewed; re-flagging it on every version is noise |
+| 2026-12-12 | The sheet numbers check accepts numbers from candidates and from any tool result (price history, documents) | The agent is told to use those tools; the old check counted their numbers as invented |
+| 2026-12-12 | Hand-written base lines must be ordered in the sheet's price UOM | Case formulas are written in that UOM (HW-009 harness bug) |
 | 2026-12-12 | Lines with a UOM or allowance code unknown to the partner config escalate before any agent (`UNKNOWN_EDI_PATTERN`) | Found by hand-written case HW-003: such lines passed as clean |
 | 2026-12-12 | Hand-written cases are formulas over a real clean line, with a list of acceptable outcomes | Valid for any seed; some situations have more than one defensible answer |
 | 2026-12-12 | Sheet review: code finds candidates (rules + Isolation Forest); the agent explains them and may dismiss only anomalies, never HIGH findings | Facts stay with code; the model adds explanation and judgement |

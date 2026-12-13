@@ -76,6 +76,12 @@ def _recent_c310(pipe, rpo, line: LineResult) -> bool:
     return any(r.conditions["C310"] > 0 for r in pipe.store.recently_ended(found[0], rpo.parsed.po_date))
 
 
+def _same_uom(rpo, line: LineResult) -> bool:
+    """Formulas are written in the sheet's price UOM, so the base line must be ordered in that UOM."""
+    raw = next(ln for ln in rpo.parsed.lines if ln.line_no == line.line_no)
+    return raw.sap_uom == line.waterfall.uom
+
+
 def find_base(pipe, needs: dict, used: set, labeled: set):
     for rpo in sorted(pipe.pos, key=lambda p: (p.parsed.interchange_at, p.parsed.po_number)):
         if not rpo.traced or pipe.versions[id(rpo)] != 1:
@@ -84,7 +90,7 @@ def find_base(pipe, needs: dict, used: set, labeled: set):
             key = line.key
             if line.flagged or line.waterfall is None or key in used or key in labeled:
                 continue
-            if _meets(needs, rpo, line, pipe):
+            if _same_uom(rpo, line) and _meets(needs, rpo, line, pipe):
                 used.add(key)
                 return rpo, line
     raise LookupError(f"no clean line meets {needs}")

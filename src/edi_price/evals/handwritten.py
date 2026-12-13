@@ -165,7 +165,7 @@ def evaluate_handwritten(data_dir: Path, provider_name: str = "baseline", harnes
         try:
             rpo, line = build_case(h.pipe, case, used, labeled)
         except LookupError as e:
-            rows.append({"id": case["id"], "status": "NO_BASE_LINE", "error": str(e), "ok": False})
+            rows.append({"id": case["id"], "split": case.get("split", "heldout"), "status": "NO_BASE_LINE", "error": str(e), "ok": False})
             continue
         out = None
         if line.flagged and not line.escalate:
@@ -173,14 +173,19 @@ def evaluate_handwritten(data_dir: Path, provider_name: str = "baseline", harnes
             costs.append(sum(r["cost_usd"] or 0 for r in out.get("runs", [])))
         got = outcome(line, out)
         ok = got in accepted(case["expected"])
-        rows.append({"id": case["id"], "title": case["title"], "expected": sorted(accepted(case["expected"])),
+        rows.append({"id": case["id"], "split": case.get("split", "heldout"), "title": case["title"],
+                     "expected": sorted(accepted(case["expected"])),
                      "got": got, "ok": ok,
                      "explanation": ((out or {}).get("diagnosis") or {}).get("explanation"),
                      "question": ((pending_question(out) or {}).get("question") or {}).get("text") if out else None})
-        print(f"  {'OK  ' if ok else 'MISS'} {case['id']} {case['title'][:60]}: {got}")
+        tag = " (dev)" if case.get("split") == "dev" else ""
+        print(f"  {'OK  ' if ok else 'MISS'} {case['id']}{tag} {case['title'][:60]}: {got}")
     return {"provider": provider_name, "at": datetime.now().isoformat(timespec="seconds"),
             "cases": len(rows), "correct": sum(r["ok"] for r in rows),
             "accuracy": round(sum(r["ok"] for r in rows) / max(1, len(rows)), 4),
+            "heldout_cases": sum(1 for r in rows if r.get("split", "heldout") == "heldout"),
+            "heldout_accuracy": round(sum(r["ok"] for r in rows if r.get("split", "heldout") == "heldout")
+                                      / max(1, sum(1 for r in rows if r.get("split", "heldout") == "heldout")), 4),
             "cost_usd_per_case_mean": round(statistics.mean(costs), 5) if costs else 0.0, "rows": rows}
 
 

@@ -21,13 +21,12 @@ from pathlib import Path
 from edi_price.agents.context import build_case_input
 from edi_price.agents.workflow import Deps, pending_question, start
 from edi_price.domain.state import Diagnosis, JudgeVerdict
+from edi_price.evals.tools_eval import MAP_ONLY
 from edi_price.evidence.documents import load_documents
 from edi_price.evidence.embeddings import default_embedder
 from edi_price.evidence.index import EvidenceIndex
 from edi_price.llm.provider import LLMConfig, LLMProvider
 from edi_price.pipeline.early_warning import Pipeline
-
-MAP_ONLY = {"ALLOWANCE_DROPPED_IN_MAPPING", "MAPPING_ERROR_OTHER"}
 
 
 def _jsonl(p: Path) -> list[dict]:
@@ -82,7 +81,15 @@ def evaluate_agents(data_dir: Path, split: str = "dev", provider_name: str = "ba
     h = harness or Harness(data_dir)
     cfg = LLMConfig(provider=None if provider_name == "baseline" else provider_name)
     provider = _provider(provider_name, cfg)
-    labels = _spread(_jsonl(data_dir / "eval" / f"{split}.jsonl"), limit)
+    all_labels = _jsonl(data_dir / "eval" / f"{split}.jsonl")
+    # Same rule as the tools eval: SAP's blocked line of a revised PO belongs to the newest version. A mapping
+    # error on a superseded version has nothing left to diagnose (its raw EDI was right), so it is not scored.
+    latest: dict[tuple, int] = {}
+    for (cid, po, v) in h.pipe.by_key:
+        latest[(cid, po)] = max(v, latest.get((cid, po), 0))
+    superseded = [lb for lb in all_labels if lb.get("blocked_in_sap") and lb["categories"]
+                  and set(lb["categories"]) <= MAP_ONLY and lb["po_version"] < latest.get((lb["customer_id"], lb["po_number"]), 0)]
+    labels = _spread([lb for lb in all_labels if lb not in superseded], limit)
     rows, latency, costs = [], [], []
     for lb in labels:
         if lb["should_escalate"]:                       # handled before any agent: deterministic escalation
@@ -136,7 +143,9 @@ def evaluate_agents(data_dir: Path, split: str = "dev", provider_name: str = "ba
             "prompt_versions": sorted({r["prompt_version"] for r in out.get("runs", [])}),
             "revisions": out.get("revise_count", 0), "cost_usd": cost, "latency_s": round(latency[-1], 2),
             "refused_tools": sum(len(r["refused_tools"]) for r in out.get("runs", []))})
-    return _score(rows, latency, costs, provider_name, split, cfg)
+    report = _score(rows, latency, costs, provider_name, split, cfg)
+    report["superseded_mapping_cases_skipped"] = len(superseded)
+    return report
 
 
 def _score(rows: list[dict], latency: list[float], costs: list[float], provider: str, split: str, cfg: LLMConfig) -> dict:

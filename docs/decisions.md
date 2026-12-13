@@ -4,6 +4,9 @@ Newest first. Each entry: decision, reason.
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-12-12 | Tester checks every pair of allowances not taken, and accepts a hypothesis within the 1-cent tolerance when nothing matches exactly | Hand-written HW-001/HW-002 showed both gaps |
+| 2026-12-12 | HW-001 and HW-002 moved to `split: dev`; held-out accuracy is reported on the remaining cases | The tester changed after the held-out run missed them |
+| 2026-12-12 | Agent eval skips mapping errors on superseded PO versions | Same rule as the tools eval; nothing is left to diagnose on the old version |
 | 2026-12-12 | Only off-invoice allowances (handling 02) reduce the customer's net; bill-backs (01) are recorded but not netted | Stater Bros sample sends the same code as both |
 | 2026-12-12 | One file can carry several POs; lines are numbered by position and PO1-01 kept as a reference | US Foods, UNFI and Dot Foods samples |
 | 2026-12-12 | Lines without a price are not checked at order time; blocked orders escalate `PRICE_NOT_SENT` | WinCo sends no price |

@@ -50,6 +50,8 @@ edi-price-users = "edi_price.store.users:main"
 edi-price-load-cases = "edi_price.store.loader:main"
 edi-price-eval-handwritten = "edi_price.evals.handwritten:main"
 edi-price-digest = "edi_price.notify.digest:main"
+edi-price-route = "edi_price.ingest.router:main"
+edi-price-migrate = "edi_price.store.migrate:main"
 edi-price-traces = "edi_price.obs.tracing:main"
 edi-price-eval-chat = "edi_price.evals.chat_eval:main"
 

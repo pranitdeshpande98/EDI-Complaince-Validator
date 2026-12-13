@@ -80,8 +80,7 @@ data/
 └── quarantine/                      files nobody could place, each with a reason file
 ```
 
-**File arrival and routing (Phase 6).** Today the EDI files sit in one flat inbox folder and the documents are
-already in per-customer folders. Phase 6 adds the router:
+**File arrival and routing (built in Phase 6a, `src/edi_price/ingest/router.py`).**
 
 1. A file lands in `landing/`. Its SHA-256 is recorded; a file Cleo sends twice is processed once.
 2. The original is copied to `archive/` and never edited.
@@ -94,7 +93,10 @@ already in per-customer folders. Phase 6 adds the router:
 5. Anything that cannot be placed goes to `quarantine/` with a reason, and a question appears in the
    dashboard's Needs your input queue: unknown sender, DUNS not in EDPAR, broken envelope, a file placed by hand
    in the wrong customer's folder. A person decides: map the DUNS, assign the customer, ask Cleo to resend, or
-   reject the file. Nothing is dropped or guessed.
+   reject the file. Nothing is dropped or guessed. These appear in the dashboard's **Files to decide** page
+   (EDI/IT and admins) and in their daily digest; each decision needs a note, is carried out at once and is
+   audited (`ops.file_issues`). Documents get the same treatment: unreadable, in the wrong customer's folder,
+   or suspected of carrying instructions to an AI.
 
 **Folders organise; the database protects.** Customer isolation stays enforced by row-level security. Customer
 folders are a second layer: on AWS each customer prefix gets its own S3 permission, so even a router bug

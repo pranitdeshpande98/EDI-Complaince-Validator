@@ -117,3 +117,64 @@ def load_documents(folder: Path) -> tuple[list[Document], list[Document]]:
         doc = parse_document(p)
         (quarantined if doc.injection_flag else ok).append(doc)
     return ok, quarantined
+
+
+# ---------------------------------------------------------------- the data folder layout (Phase 6)
+DOC_REASONS = {
+    "DOC_BAD_FORMAT": "The document cannot be read (front matter missing or incomplete).",
+    "DOC_INJECTION_SUSPECTED": "The document contains text that looks like instructions to an AI.",
+    "DOC_WRONG_FOLDER": "The document's customer does not match the folder it is in.",
+}
+
+
+@dataclass
+class DocumentLoad:
+    documents: list[Document]                   # safe to index
+    quarantined: list[Document]                 # parsed but kept out of search
+    issues: list[dict]                          # one per document a person must decide on
+
+
+def _doc_issue(path: Path, root: Path, code: str, detail: str, customer: str | None) -> dict:
+    import hashlib
+    sha = hashlib.sha256(path.read_bytes()).hexdigest()
+    return {"issue_id": f"doc-{sha[:12]}", "kind": "DOCUMENT", "file_name": str(path.relative_to(root)),
+            "quarantined_file": "", "sha256": sha, "received_at": None, "reason_code": code,
+            "reason": DOC_REASONS[code], "detail": detail, "partner_id": None, "partner_name": None,
+            "po_number": None, "bill_to_duns": None, "ship_to_duns": None,
+            "candidates": [{"customer_id": customer, "name": customer}] if customer else [],
+            "options": ["RETRY", "REJECT"], "status": "OPEN"}
+
+
+def load_layout_documents(lay) -> DocumentLoad:
+    """Common documents and each customer's documents. A document must sit in its own customer's folder
+    (common documents carry no customer). Anything that cannot be indexed safely is kept out and raised as
+    an issue for a person; a document a person already rejected stays out without asking again."""
+    import json
+    rejected = set()
+    for p in (lay.quarantine / "decided").glob("doc-*.json") if (lay.quarantine / "decided").is_dir() else []:
+        rec = json.loads(p.read_text(encoding="utf-8"))
+        if rec.get("status") == "REJECTED":
+            rejected.add(rec["sha256"])
+    folders = [(lay.common_documents, None)] + [(lay.customer_documents(c), c) for c in lay.customer_ids()]
+    out = DocumentLoad([], [], [])
+    for folder, owner in folders:
+        for p in sorted(folder.rglob("*.md")) if folder.is_dir() else []:
+            try:
+                doc = parse_document(p)
+            except (ValueError, KeyError, UnicodeDecodeError) as e:
+                issue = _doc_issue(p, lay.root, "DOC_BAD_FORMAT", str(e), owner)
+            else:
+                if doc.customer_id != owner:
+                    issue = _doc_issue(p, lay.root, "DOC_WRONG_FOLDER",
+                                       f"marked for customer {doc.customer_id or '(all customers)'}, "
+                                       f"found in {'common' if owner is None else owner}", owner)
+                    out.quarantined.append(doc)
+                elif doc.injection_flag:
+                    issue = _doc_issue(p, lay.root, "DOC_INJECTION_SUSPECTED", "matched an injection pattern", owner)
+                    out.quarantined.append(doc)
+                else:
+                    out.documents.append(doc)
+                    continue
+            if issue["sha256"] not in rejected:
+                out.issues.append(issue)
+    return out

@@ -2,15 +2,17 @@ from datetime import date
 
 import pytest
 
-from edi_price.evidence.documents import load_documents, parse_document
+from edi_price.evidence.documents import load_documents, load_layout_documents, parse_document
 from edi_price.evidence.embeddings import HashingEmbedder
 from edi_price.evidence.index import EvidenceIndex, ScopeError
+from edi_price.paths import Layout
 
 
 @pytest.fixture(scope="module")
 def index(dataset):
     out, _ = dataset
-    docs, quarantined = load_documents(out / "documents")
+    loaded = load_layout_documents(Layout(out))
+    docs, quarantined = loaded.documents, loaded.quarantined
     return EvidenceIndex(docs, HashingEmbedder()), docs, quarantined
 
 

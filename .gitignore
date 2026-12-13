@@ -15,14 +15,16 @@ build/
 !web/.env.local.example
 
 # Generated data (reproducible from the seed: `make generate`)
-data/inbox/edi/*
+data/landing/*
+data/customers/*
+data/common/documents/*
+data/archive/*
+data/quarantine/*
 data/inbox/sap_exports/*
 data/inbox/price_sheets/*
-data/documents/*
 data/master/
 data/labels/
 data/eval/
-data/quarantine/
 data/models/
 data/outbox/
 data/.cache/

@@ -14,12 +14,13 @@ from pathlib import Path
 from edi_price.agents.runtime import AgentFailed
 from edi_price.agents.sheet_review import run_sheet_review, unmatched_numbers
 from edi_price.config.models import load_condition_types
-from edi_price.evidence.documents import load_documents
+from edi_price.evidence.documents import load_layout_documents
 from edi_price.evidence.embeddings import default_embedder
 from edi_price.evidence.index import EvidenceIndex
 from edi_price.ingest.price_sheets import read_price_sheet
 from edi_price.ingest.sap_exports import MasterData
 from edi_price.llm.provider import LLMConfig, load_dotenv
+from edi_price.paths import Layout, data_dir
 from edi_price.pricing.store import PriceStore
 from edi_price.sheets.checks import SheetChecker
 
@@ -29,10 +30,11 @@ REPO = Path(__file__).resolve().parents[3]
 def evaluate_sheets(data_dir: Path, provider_name: str = "baseline", index: EvidenceIndex | None = None) -> dict:
     from edi_price.evals.agent_eval import _provider
     codes = [t.code for t in load_condition_types(REPO / "config" / "condition_types.yaml").condition_types]
-    sheets = [read_price_sheet(p, codes) for p in sorted((data_dir / "inbox" / "price_sheets").glob("*.xlsx"))]
-    docs, _ = load_documents(data_dir / "documents")
+    lay = Layout(data_dir).check()
+    sheets = [read_price_sheet(p, codes) for p in sorted(lay.price_sheets.glob("*.xlsx"))]
+    docs = load_layout_documents(lay).documents
     index = index or EvidenceIndex(docs, default_embedder(cache_dir=data_dir / ".cache"))
-    md = MasterData(data_dir / "inbox" / "sap_exports")
+    md = MasterData(lay.sap_exports)
     checker = SheetChecker(md, docs, sheets)
     store = PriceStore(sheets)
     cfg = LLMConfig(provider=None if provider_name == "baseline" else provider_name)
@@ -95,9 +97,10 @@ def main() -> None:
     from edi_price.obs.tracing import setup_tracing
     setup_tracing("edi-price-eval-sheets")
     ap = argparse.ArgumentParser(description="Run the price-sheet review eval")
-    ap.add_argument("--data", type=Path, default=Path("data"))
+    ap.add_argument("--data", type=data_dir, default=None, help="data folder (default: DATA_DIR, else data/ in the project)")
     ap.add_argument("--provider", default="baseline", choices=["baseline", "openai", "anthropic", "groq", "ollama"])
     a = ap.parse_args()
+    a.data = a.data or data_dir()
     rep = evaluate_sheets(a.data, a.provider)
     print(json.dumps(rep, indent=2))
     out = a.data / "eval" / "reports"

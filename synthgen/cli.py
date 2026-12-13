@@ -43,15 +43,19 @@ def generate(cfg: GenConfig, out: Path) -> dict:
     sb.apply()
     sb.add_revisions()
 
-    for sub in ["inbox/edi", "inbox/sap_exports", "inbox/price_sheets", "documents", "labels", "eval", "master"]:
+    kept = ["landing", "inbox/sap_exports", "inbox/price_sheets", "customers", "common/documents", "archive",
+            "quarantine"]
+    for sub in [*kept, "labels", "eval", "master", "inbox/edi", "documents"]:
         p = out / sub
         if p.exists():
             shutil.rmtree(p)
+        if sub in ("inbox/edi", "documents"):    # pre-Phase-6 layout: removed, never recreated
+            continue
         p.mkdir(parents=True)
-        if sub in ("inbox/edi", "inbox/sap_exports", "inbox/price_sheets", "documents"):
+        if sub in kept:
             (p / ".gitkeep").touch()          # these folders are kept in git; do not show them as deleted
 
-    edi = out / "inbox" / "edi"
+    edi = out / "landing"                     # Cleo drops every 850 / 875 here; the router files them per customer
     ctrl = 0
     for po in sorted(sb.pos, key=lambda p: (p.received_at, p.po_number, p.version)):
         ctrl += 1
@@ -61,6 +65,18 @@ def generate(cfg: GenConfig, out: Path) -> dict:
         (edi / po.file_name).write_text(text, encoding="ascii")
         if rng.random() < cfg.duplicate_file_rate:       # same interchange sent twice
             (edi / po.file_name.replace(".x12", "_resend.x12")).write_text(text, encoding="ascii")
+
+    # Two files nobody can place, so the routing path to a person is always exercised. Derived from the first
+    # order without using rng, so the rest of the dataset is unchanged. Labelled in labels/routing_labels.jsonl.
+    first = sorted(edi.glob("*.x12"))[0]
+    text = first.read_text(encoding="ascii")
+    sender = text[35:50]                                              # ISA06, 15 characters
+    stranger = text[:35] + "0000000000".ljust(15) + text[50:]
+    (edi / "unknown_sender_order.x12").write_text(stranger, encoding="ascii")
+    bt = next(seg.split(text[3])[4] for seg in text.split(text[105]) if seg.strip().startswith(f"N1{text[3]}BT"))
+    (edi / "new_dc_order.x12").write_text(text.replace(bt, "0000000001"), encoding="ascii")
+    routing_labels = [{"file": "unknown_sender_order.x12", "reason_code": "UNKNOWN_SENDER", "sender": sender.strip()},
+                      {"file": "new_dc_order.x12", "reason_code": "UNKNOWN_CUSTOMER", "bill_to_duns": "0000000001"}]
 
     sap_stats = write_exports(sb.pos, master, out, rng)
     billing_labels = sap_stats.pop("billing_labels")
@@ -72,6 +88,7 @@ def generate(cfg: GenConfig, out: Path) -> dict:
     _jsonl(out / "labels" / "labels.jsonl", labels)
     _jsonl(out / "labels" / "sheet_labels.jsonl", sheet_labels)
     _jsonl(out / "labels" / "billing_labels.jsonl", billing_labels)
+    _jsonl(out / "labels" / "routing_labels.jsonl", routing_labels)
     clean = _clean_sample(sb, rng, cfg.clean_size)
     _jsonl(out / "labels" / "clean_sample.jsonl", clean)
     dev, test = _eval_split(labels, rng, cfg)

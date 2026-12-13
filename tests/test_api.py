@@ -80,7 +80,8 @@ def users(api, keys):
     key = keys[0]
     toks = {"rep": token(key, "rep", ["SALES_REP"]), "mgr": token(key, "mgr", ["PRICING_MGR"]),
             "mgr2": token(key, "mgr2", ["PRICING_MGR"]), "ar": token(key, "ar", ["AR_ANALYST"]),
-            "admin": token(key, "admin", ["ADMIN", "PRICING_MGR"]), "outsider": token(key, "outsider", ["SALES_REP"])}
+            "admin": token(key, "admin", ["ADMIN", "PRICING_MGR"]), "outsider": token(key, "outsider", ["SALES_REP"]),
+            "edi": token(key, "edi", ["EDI_IT"])}
     for t in toks.values():
         assert client.get("/api/me", headers=H(t)).status_code == 200     # first login creates the user
     with psycopg.connect(url) as c:
@@ -308,3 +309,48 @@ def test_daily_digest_is_scoped_by_role_and_sent_once(api, users, tmp_path):
         assert first.sent and not again.sent and sorted(again.skipped_already) == sorted(first.sent)
         assert len(list(tmp_path.glob("digest-*.eml"))) == len(first.sent)
         assert "outsider@x.example" not in first.sent              # no customers, nothing to send
+
+
+# ---- Phase 6a: files nobody could place reach a person, and the decision is carried out --------------------------
+def test_unplaceable_file_is_decided_by_edi_it(api, users, dataset, tmp_path):
+    import shutil
+
+    from edi_price.ingest.x12 import _split
+    from edi_price.paths import Layout
+    from edi_price.store.loader import load_cases
+    client, url, _ = api
+    toks, _, _ = users
+    data = tmp_path / "data"                  # a private copy: the shared dataset stays as other tests expect
+    src = Layout(dataset[0])
+    for sub in ("inbox", "common", "customers"):
+        shutil.copytree(dataset[0] / sub, data / sub, ignore=shutil.ignore_patterns("*.x12"))
+    sample = next(src.customer_edi("100101").rglob("northstar_*.x12")).read_text()
+    bt = next(x for x in _split(sample)[0] if x[0] == "N1" and x[1] == "BT")[4]
+    Layout(data).ensure()
+    (data / "landing" / "new_dc.x12").write_text(sample.replace(bt, "0000000001"), encoding="ascii")
+
+    counts = load_cases(data, days=None, url=url.replace("postgresql://", "postgresql+psycopg://"))
+    assert counts["files_raised_for_a_person"] == 1
+    assert client.get("/api/files/issues", headers=H(toks["rep"])).status_code == 403
+    issues = client.get("/api/files/issues", headers=H(toks["edi"])).json()
+    issue = next(i for i in issues if i["file_name"] == "new_dc.x12")
+    assert issue["options"][0] == "ASSIGN_CUSTOMER" and "sha256" not in issue
+
+    settings = client.app.state.settings
+    settings.data = data
+    settings.__dict__.pop("router", None)
+    bad = client.post(f"/api/files/issues/{issue['issue_id']}/decide", headers=H(toks["edi"]),
+                      json={"decision": "ASSIGN_CUSTOMER", "customer_id": "100201", "note": "new DC"})
+    assert bad.status_code == 422                                      # not one of this partner's customers
+    ok = client.post(f"/api/files/issues/{issue['issue_id']}/decide", headers=H(toks["edi"]),
+                     json={"decision": "ASSIGN_CUSTOMER", "customer_id": "100101", "note": "New DC, EDPAR request sent"})
+    assert ok.json()["status"] == "ASSIGNED", ok.text
+    assert client.post(f"/api/files/issues/{issue['issue_id']}/decide", headers=H(toks["edi"]),
+                       json={"decision": "REJECT", "note": "again"}).status_code == 409
+    assert list(Layout(data).customer_edi("100101").rglob("assigned_*.x12"))
+    with psycopg.connect(url) as c:
+        acts = [r[0] for r in c.execute("SELECT action FROM ops.audit_log WHERE entity_id = %s ORDER BY id",
+                                        (issue["issue_id"],))]
+    assert acts == ["FILE_ISSUE_RAISED", "FILE_ISSUE_DECIDED"]
+    done = client.get("/api/files/issues?state=done", headers=H(toks["edi"])).json()
+    assert any(d["issue_id"] == issue["issue_id"] and d["decided_by"] == "Edi" for d in done)

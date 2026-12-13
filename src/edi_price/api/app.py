@@ -45,6 +45,7 @@ from edi_price.config.models import load_condition_types, load_partner_configs
 from edi_price.domain.state import EmailDraft
 from edi_price.llm.provider import LLMConfig
 from edi_price.obs.tracing import current_trace_id, setup_tracing, span
+from edi_price.paths import Layout, data_dir
 from edi_price.store import audit
 from edi_price.store.db import connect, scoped
 
@@ -67,7 +68,7 @@ class Settings:
     """Wiring from the environment. Heavy objects load once, on first use."""
 
     def __init__(self):
-        self.data = Path(os.environ.get("DATA_DIR", "data"))
+        self.data = data_dir()
         self.agent_provider = os.environ.get("AGENT_PROVIDER", "baseline")   # baseline costs nothing
         self.lock = threading.Lock()                                          # one agent run at a time
 
@@ -89,17 +90,25 @@ class Settings:
 
     @cached_property
     def index(self):
-        from edi_price.evidence.documents import load_documents
+        from edi_price.evidence.documents import load_layout_documents
         from edi_price.evidence.embeddings import default_embedder
         from edi_price.evidence.index import EvidenceIndex
-        docs, _ = load_documents(self.data / "documents")
+        docs = load_layout_documents(Layout(self.data)).documents     # problem documents stay out of search
         return EvidenceIndex(docs, default_embedder(cache_dir=self.data / ".cache"))
 
     @cached_property
     def price_store(self):
         from edi_price.pricing.store import PriceStore
         codes = [t.code for t in load_condition_types(REPO / "config" / "condition_types.yaml").condition_types]
-        return PriceStore.from_folder(self.data / "inbox" / "price_sheets", codes)
+        return PriceStore.from_folder(Layout(self.data).price_sheets, codes)
+
+    @cached_property
+    def router(self):
+        from edi_price.config.models import load_partner_configs
+        from edi_price.ingest.router import Router
+        from edi_price.ingest.sap_exports import MasterData
+        lay = Layout(self.data)
+        return Router(lay, load_partner_configs(REPO / "config" / "partners"), MasterData(lay.sap_exports))
 
     @cached_property
     def saver(self):
@@ -188,7 +197,7 @@ def _limits(conn) -> dict[str, dict[str, Decimal | None]]:
 def _actions(conn, user: User) -> ActionService:
     """The action service with the database's role limits (iam.role_limits is the source of truth)."""
     return ActionService(PgActionStore(conn, {user.sub: user.user_id}),
-                         default_mailer(Path(os.environ.get("DATA_DIR", "data"))),
+                         default_mailer(data_dir()),
                          limits=_limits(conn) or ROLE_LIMITS)
 
 
@@ -218,6 +227,12 @@ class ConclusionIn(BaseModel):
 class DraftEditIn(BaseModel):
     subject: str = Field(max_length=150)
     body: str = Field(max_length=4000)
+
+
+class FileDecisionIn(BaseModel):
+    decision: Literal["ASSIGN_CUSTOMER", "RETRY", "RESEND_REQUESTED", "REJECT"]
+    customer_id: str | None = Field(default=None, max_length=20)
+    note: str = Field(min_length=3, max_length=500)
 
 
 class ChatIn(BaseModel):
@@ -677,6 +692,63 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                          details={"amount": c["amount_at_stake"], "reason": body.reason})
         ACTIONS.labels("CLEAR_INVOICE").inc()
         return {"status": "CLOSED"}
+
+    # ---- files a person must decide on (router and document checks) --------------------------------------
+    FILE_COLS = ("f.issue_id, f.kind, f.file_name, f.received_at, f.reason_code, f.reason, f.detail, f.partner_name, "
+                 "f.po_number, f.bill_to_duns, f.ship_to_duns, f.candidates, f.options, f.status, f.decision, "
+                 "f.decision_customer, f.note, u.display_name AS decided_by, f.decided_at, f.applied_at, f.created_at")
+
+    @app.get("/api/files/issues")
+    def file_issues(state: str = "open", user: User = Depends(get_user), conn=Depends(get_conn)):
+        """Files the router or the document check could not place. Metadata only, never file contents."""
+        _require(user, "EDI_IT", "ADMIN")
+        where = {"open": "f.status IN ('OPEN','DECIDED','WAITING_FOR_RESEND')",
+                 "done": "f.status IN ('ASSIGNED','RETRIED','REJECTED')", "all": "true"}.get(state)
+        if where is None:
+            raise HTTPException(422, "state must be open, done or all")
+        with scoped(conn, "app_api", []) as cur:
+            cur.execute(f"SELECT {FILE_COLS} FROM ops.file_issues f LEFT JOIN iam.users u ON u.user_id = f.decided_by "
+                        f"WHERE {where} ORDER BY f.status = 'WAITING_FOR_RESEND', f.created_at LIMIT 500")
+            return _json(cur.fetchall())
+
+    @app.post("/api/files/issues/{issue_id}/decide")
+    def decide_file(issue_id: str, body: FileDecisionIn, user: User = Depends(get_user), conn=Depends(get_conn)):
+        """A person decides what happens to a file nobody could place. Carried out at once when possible."""
+        _require(user, "EDI_IT", "ADMIN")
+        with scoped(conn, "app_api", []) as cur:
+            cur.execute("SELECT status, options, candidates FROM ops.file_issues WHERE issue_id = %s", (issue_id,))
+            row = cur.fetchone()
+            if row is None:
+                raise HTTPException(404, "no such file issue")
+            if row["status"] not in ("OPEN", "WAITING_FOR_RESEND"):
+                raise HTTPException(409, f"already {row['status'].lower().replace('_', ' ')}")
+            if body.decision not in row["options"]:
+                raise HTTPException(422, f"{body.decision} is not an option for this file")
+            if body.decision == "ASSIGN_CUSTOMER" and body.customer_id not in {c["customer_id"] for c in
+                                                                               row["candidates"]}:
+                raise HTTPException(422, "choose one of this trading partner's customers")
+            cur.execute("UPDATE ops.file_issues SET status = 'DECIDED', decision = %s, decision_customer = %s, "
+                        "note = %s, decided_by = %s, decided_at = now(), updated_at = now() WHERE issue_id = %s",
+                        (body.decision, body.customer_id if body.decision == "ASSIGN_CUSTOMER" else None, body.note,
+                         user.user_id, issue_id))
+            audit.append(cur, actor_type="USER", actor_id=str(user.user_id), action="FILE_ISSUE_DECIDED",
+                         entity_type="file_issue", entity_id=issue_id,
+                         details={"decision": body.decision, "customer": body.customer_id})
+        try:
+            status = s.router.apply_decision(issue_id, body.decision, customer_id=body.customer_id,
+                                             decided_by=user.email, note=body.note)
+        except (LookupError, ValueError, OSError) as e:
+            # recorded as decided; the loader tries again and hands it back to a person if it still fails
+            return {"status": "DECIDED", "message": f"Recorded. It could not be carried out yet ({e}); the next "
+                                                    "load run will try again."}
+        with scoped(conn, "app_api", []) as cur:
+            cur.execute("UPDATE ops.file_issues SET status = %s, applied_at = now(), updated_at = now() "
+                        "WHERE issue_id = %s", (status, issue_id))
+        return {"status": status, "message": {
+            "ASSIGNED": "Filed under the customer. It becomes a case at the next load run.",
+            "RETRIED": "Moved back to the landing folder; it is routed again at the next load run.",
+            "WAITING_FOR_RESEND": "Kept in quarantine until the file is resent.",
+            "REJECTED": "Kept out of processing."}[status]}
 
     @app.get("/api/memory")
     def memory(status: str | None = None, user: User = Depends(get_user), conn=Depends(get_conn)):

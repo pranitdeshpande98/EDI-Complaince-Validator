@@ -24,6 +24,7 @@ from edi_price.agents.workflow import Deps, pending_question, start
 from edi_price.ingest.x12 import ParsedAllowance
 from edi_price.llm.provider import LLMConfig, load_dotenv
 from edi_price.matching.parties import resolve_po
+from edi_price.paths import data_dir
 from edi_price.pipeline.early_warning import LineResult
 from edi_price.pricing.hypotheses import test_price_hypotheses
 
@@ -195,9 +196,10 @@ def main() -> None:
     from edi_price.obs.tracing import setup_tracing
     setup_tracing("edi-price-eval-handwritten")
     ap = argparse.ArgumentParser(description="Run the hand-written held-out cases")
-    ap.add_argument("--data", type=Path, default=Path("data"))
+    ap.add_argument("--data", type=data_dir, default=None, help="data folder (default: DATA_DIR, else data/ in the project)")
     ap.add_argument("--provider", default="baseline", choices=["baseline", "openai", "anthropic", "groq", "ollama"])
     a = ap.parse_args()
+    a.data = a.data or data_dir()
     rep = evaluate_handwritten(a.data, a.provider)
     print(json.dumps({k: v for k, v in rep.items() if k != "rows"}, indent=2))
     out = a.data / "eval" / "reports"

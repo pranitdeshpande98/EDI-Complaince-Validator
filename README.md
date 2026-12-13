@@ -61,6 +61,8 @@ uv run edi-price-route                           # route landing/ now (the loade
 uv run edi-price-route --watch                   # keep routing as files arrive
 ```
 
+![Files to decide: an unknown sender and an unknown bill-to, each with the options a person has](docs/img/dashboard-files.png)
+
 Commands now find the project folder themselves, so they work from `web\` too, and a missing or old data
 folder gives one line saying what to run instead of a stack trace.
 

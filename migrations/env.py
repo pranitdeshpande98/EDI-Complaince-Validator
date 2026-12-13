@@ -5,6 +5,8 @@ from sqlalchemy import create_engine, pool
 
 
 def _url() -> str:
+    from edi_price.llm.provider import load_dotenv
+    load_dotenv()                      # like every other command: read .env (shell variables still win)
     url = os.environ.get("DATABASE_URL")
     if not url:
         raise RuntimeError("Set DATABASE_URL (see .env.example)")

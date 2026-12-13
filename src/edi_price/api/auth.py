@@ -28,6 +28,7 @@ class User:
     roles: set[str]
     user_id: uuid.UUID | None = None
     customers: list[str] = field(default_factory=list)
+    all_customers: bool = False             # a role that sees every customer (sales reps)
 
     def has(self, *roles: str) -> bool:
         return bool(self.roles & set(roles))

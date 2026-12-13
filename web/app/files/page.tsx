@@ -51,7 +51,9 @@ function Decide({ issue, done }: { issue: Issue; done: (msg: string) => void }) 
   const [problem, setProblem] = useState<string | null>(null);
   const options = issue.status === "WAITING_FOR_RESEND" ? issue.options.filter((o) => o !== "RESEND_REQUESTED")
                                                         : issue.options;
-  const ready = choice && note.trim().length >= 3 && (choice !== "ASSIGN_CUSTOMER" || customer);
+  const hint = !choice ? "Choose what should happen to save." :
+    choice === "ASSIGN_CUSTOMER" && !customer ? "Choose a customer to save." :
+    note.trim().length < 3 ? "Add a note to save." : null;
 
   async function submit() {
     setBusy(true);
@@ -90,7 +92,10 @@ function Decide({ issue, done }: { issue: Issue; done: (msg: string) => void }) 
       <input id={`n-${issue.issue_id}`} value={note} maxLength={500} onChange={(e) => setNote(e.target.value)}
              placeholder="Why, and anything you asked others to do" />
       <Problem text={problem} />
-      <button disabled={!ready || busy} onClick={submit}>{busy ? "Saving…" : "Save decision"}</button>
+      <div className="row">
+        <button disabled={!!hint || busy} onClick={submit}>{busy ? "Saving…" : "Save decision"}</button>
+        {hint ? <span className="small muted">{hint}</span> : null}
+      </div>
     </fieldset>
   );
 }

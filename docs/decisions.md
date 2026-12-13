@@ -4,6 +4,10 @@ Newest first. Each entry: decision, reason.
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-12-13 | Built 6b: one database function (`iam.customers_for`) decides a person's customers for the API and the digest; sales reps get every customer through `iam.roles.all_customers` | One definition, enforced by row-level security; no copy of the rule in code |
+| 2026-12-13 | Roles stay read-only in the dashboard; a read-only Keycloak client (view-users) gives current roles to the digest, admin screen and access review; without it the digest only dry-runs | The standard setup: one place to change roles; the app cannot grant itself access |
+| 2026-12-13 | Admins turn a person's access to this application off or on with a note; their Keycloak account is untouched and nobody can turn off their own access | Quick removal without needing Keycloak rights; no accidental lock-out |
+| 2026-12-13 | When a batch job cannot confirm roles it raises an alert for admins (ops.system_alerts) and does nothing | Rule 10 applied to background jobs, which have no case to ask on |
 | 2026-12-13 | Built the router (6a): file problems become issues in quarantine/ and ops.file_issues, decided in a Files to decide page by EDI/IT or admins with a note; options assign (only to the partner's own customers), retry, wait for resend, reject | Rule 10; the loader used to skip orders without a customer silently |
 | 2026-12-13 | Commands resolve DATA_DIR against the project folder and print setup problems as one line with the fix; edi-price-migrate runs Alembic from any folder | Running from web\\ failed three ways with misleading errors |
 | 2026-12-13 | The generator adds two files nobody can place (labels/routing_labels.jsonl), derived without the random generator | The path to a person is always exercised; every other number stays the same |

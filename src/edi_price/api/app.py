@@ -103,6 +103,11 @@ class Settings:
         return PriceStore.from_folder(Layout(self.data).price_sheets, codes)
 
     @cached_property
+    def directory(self):
+        from edi_price.iam.keycloak import directory_from_env
+        return directory_from_env()
+
+    @cached_property
     def router(self):
         from edi_price.config.models import load_partner_configs
         from edi_price.ingest.router import Router
@@ -158,16 +163,26 @@ def get_user(claims: dict = Depends(current_claims), conn=Depends(get_conn)) -> 
                 cur.execute("SELECT user_id, is_active FROM iam.users WHERE external_sub = %s", (user.sub,))
                 row = cur.fetchone()
         if not row["is_active"]:
-            raise HTTPException(403, "user is disabled")
+            raise HTTPException(403, "your access to this application was turned off by an admin")
         user.user_id = row["user_id"]
-        # roles as of this sign-in, for batch jobs (the digest); the token stays the source of truth here
+        # roles as of this sign-in, kept for the audit trail and the access review; the token decides here
         cur.execute("SELECT role_code FROM iam.user_roles WHERE user_id = %s", (user.user_id,))
-        if {r["role_code"] for r in cur.fetchall()} != user.roles:
+        before = {r["role_code"] for r in cur.fetchall()}
+        if before != user.roles:
             cur.execute("DELETE FROM iam.user_roles WHERE user_id = %s", (user.user_id,))
             cur.execute("INSERT INTO iam.user_roles (user_id, role_code) SELECT %s, role_code FROM iam.roles "
                         "WHERE role_code = ANY(%s)", (user.user_id, sorted(user.roles)))
-        cur.execute("SELECT customer_id FROM iam.user_customers WHERE user_id = %s ORDER BY 1", (user.user_id,))
-        user.customers = [r["customer_id"] for r in cur.fetchall()]
+            if before:          # not the first sign-in: a role changed in Keycloak
+                audit.append(cur, actor_type="SERVICE", actor_id="keycloak", action="ROLE_CHANGE_SEEN",
+                             entity_type="user", entity_id=user.user_id,
+                             details={"before": sorted(before), "now": sorted(user.roles)})
+        cur.execute("UPDATE iam.users SET last_seen_at = now() WHERE user_id = %s AND (last_seen_at IS NULL OR "
+                    "last_seen_at < now() - interval '5 minutes')", (user.user_id,))
+        # which customers: every customer for a role with all_customers (sales reps), else the assigned ones
+        cur.execute("SELECT iam.customers_for(%s, %s) AS c", (user.user_id, sorted(user.roles)))
+        user.customers = list(cur.fetchone()["c"])
+        cur.execute("SELECT bool_or(all_customers) AS a FROM iam.roles WHERE role_code = ANY(%s)", (sorted(user.roles),))
+        user.all_customers = bool(cur.fetchone()["a"])
     return user
 
 
@@ -235,6 +250,27 @@ class FileDecisionIn(BaseModel):
     note: str = Field(min_length=3, max_length=500)
 
 
+class CustomersIn(BaseModel):
+    customer_ids: list[str] = Field(max_length=500)
+    note: str = Field(min_length=3, max_length=500)
+
+
+class AccessIn(BaseModel):
+    active: bool
+    note: str = Field(min_length=3, max_length=500)
+
+
+class PersonIn(BaseModel):
+    email: str = Field(pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$", max_length=200)
+    name: str = Field(min_length=2, max_length=120)
+    customer_ids: list[str] = Field(default_factory=list, max_length=500)
+    note: str = Field(min_length=3, max_length=500)
+
+
+class NoteIn(BaseModel):
+    note: str = Field(min_length=3, max_length=500)
+
+
 class ChatIn(BaseModel):
     question: str = Field(min_length=2, max_length=500)
 
@@ -257,7 +293,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         FastAPIInstrumentor.instrument_app(app, excluded_urls="/metrics,/api/health",
                                            exclude_spans=["receive", "send"])
     app.add_middleware(CORSMiddleware, allow_origins=os.environ.get("DASHBOARD_ORIGIN", "http://localhost:3000")
-                       .split(","), allow_methods=["GET", "POST", "PATCH"], allow_headers=["authorization",
+                       .split(","), allow_methods=["GET", "POST", "PATCH", "PUT"], allow_headers=["authorization",
                                                                                          "content-type"])
 
     @app.middleware("http")
@@ -299,7 +335,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                         (user.customers,))
             names = {r["customer_id"]: r["name"] for r in cur.fetchall()}
         return {"name": user.name, "email": user.email, "roles": sorted(user.roles), "customers": user.customers,
-                "customer_names": names}
+                "customer_names": names, "all_customers": user.all_customers}
 
     @app.get("/api/queue")
     def queue(user: User = Depends(get_user), conn=Depends(get_conn)):
@@ -749,6 +785,168 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "RETRIED": "Moved back to the landing folder; it is routed again at the next load run.",
             "WAITING_FOR_RESEND": "Kept in quarantine until the file is resent.",
             "REJECTED": "Kept out of processing."}[status]}
+
+    # ---- people and access (ADMIN). Roles are read here and changed only in Keycloak. ------------------------
+    def _customer_names(conn) -> dict[str, str]:
+        with scoped(conn, "app_api", []) as cur:
+            cur.execute("SELECT customer_id, name FROM iam.customer_directory()")
+            return {r["customer_id"]: r["name"] for r in cur.fetchall()}
+
+    @app.get("/api/admin/users")
+    def admin_users(user: User = Depends(get_user), conn=Depends(get_conn)):
+        _require(user, "ADMIN")
+        from edi_price.iam.keycloak import DirectoryUnavailable
+        names = _customer_names(conn)
+        with scoped(conn, "app_api", []) as cur:
+            cur.execute("SELECT u.user_id, u.email, u.display_name, u.is_active, u.last_seen_at, u.created_at, "
+                        "u.external_sub, u.external_sub LIKE 'pending:%%' AS pending, "
+                        "coalesce(array_agg(DISTINCT r.role_code) FILTER (WHERE r.role_code IS NOT NULL), '{}') AS roles, "
+                        "coalesce(array_agg(DISTINCT c.customer_id) FILTER (WHERE c.customer_id IS NOT NULL), '{}') "
+                        "AS assigned FROM iam.users u LEFT JOIN iam.user_roles r ON r.user_id = u.user_id "
+                        "LEFT JOIN iam.user_customers c ON c.user_id = u.user_id GROUP BY u.user_id "
+                        "ORDER BY u.display_name")
+            rows = cur.fetchall()
+            cur.execute("SELECT role_code FROM iam.roles WHERE all_customers")
+            all_roles = {r["role_code"] for r in cur.fetchall()}
+        d, problem = s.directory, None
+        for r in rows:
+            r["roles_from"] = "last_sign_in"
+            r["keycloak_url"] = None
+            if d is not None:                     # people not signed in yet too: the role they will arrive with
+                try:
+                    live = d.access(r["email"])
+                except DirectoryUnavailable as e:
+                    d, problem = None, str(e)
+                else:
+                    if live is not None:
+                        r.update(roles=sorted(live.roles), keycloak_enabled=live.enabled, roles_from="keycloak",
+                                 keycloak_url=d.console_url(live.keycloak_id))
+            r["all_customers"] = bool(set(r["roles"]) & all_roles)
+            r["assigned"] = [{"customer_id": c, "name": names.get(c, c)} for c in sorted(r["assigned"])]
+            r.pop("external_sub")
+        return _json({"people": rows, "customers": [{"customer_id": k, "name": v} for k, v in names.items()],
+                      "directory": "keycloak" if s.directory else "not configured", "directory_problem": problem})
+
+    def _person(cur, user_id: uuid.UUID) -> dict:
+        cur.execute("SELECT user_id, email, is_active FROM iam.users WHERE user_id = %s", (user_id,))
+        row = cur.fetchone()
+        if row is None:
+            raise HTTPException(404, "no such person")
+        return row
+
+    @app.put("/api/admin/users/{user_id}/customers")
+    def admin_set_customers(user_id: uuid.UUID, body: CustomersIn, user: User = Depends(get_user),
+                            conn=Depends(get_conn)):
+        _require(user, "ADMIN")
+        names = _customer_names(conn)
+        unknown = sorted(set(body.customer_ids) - set(names))
+        if unknown:
+            raise HTTPException(422, f"unknown customers: {', '.join(unknown)}")
+        with scoped(conn, "app_api", []) as cur:
+            _person(cur, user_id)
+            cur.execute("SELECT customer_id FROM iam.user_customers WHERE user_id = %s", (user_id,))
+            before = {r["customer_id"] for r in cur.fetchall()}
+            after = set(body.customer_ids)
+            if before == after:
+                return {"changed": False}
+            cur.execute("DELETE FROM iam.user_customers WHERE user_id = %s AND NOT (customer_id = ANY(%s))",
+                        (user_id, sorted(after)))
+            cur.execute("INSERT INTO iam.user_customers (user_id, customer_id) SELECT %s, unnest(%s::text[]) "
+                        "ON CONFLICT DO NOTHING", (user_id, sorted(after - before)))
+            audit.append(cur, actor_type="USER", actor_id=str(user.user_id), action="ACCESS_CUSTOMERS_CHANGED",
+                         entity_type="user", entity_id=user_id,
+                         details={"added": sorted(after - before), "removed": sorted(before - after),
+                                  "note": body.note})
+        return {"changed": True, "added": sorted(after - before), "removed": sorted(before - after)}
+
+    @app.post("/api/admin/users/{user_id}/access")
+    def admin_set_access(user_id: uuid.UUID, body: AccessIn, user: User = Depends(get_user), conn=Depends(get_conn)):
+        """Turn a person's access to this application off or on. Their Keycloak account is not touched."""
+        _require(user, "ADMIN")
+        if user_id == user.user_id and not body.active:
+            raise HTTPException(409, "you cannot turn off your own access; ask another admin")
+        with scoped(conn, "app_api", []) as cur:
+            p = _person(cur, user_id)
+            if p["is_active"] == body.active:
+                return {"changed": False}
+            cur.execute("UPDATE iam.users SET is_active = %s WHERE user_id = %s", (body.active, user_id))
+            audit.append(cur, actor_type="USER", actor_id=str(user.user_id),
+                         action="ACCESS_ENABLED" if body.active else "ACCESS_DISABLED", entity_type="user",
+                         entity_id=user_id, details={"note": body.note})
+        return {"changed": True}
+
+    @app.post("/api/admin/users")
+    def admin_add_person(body: PersonIn, user: User = Depends(get_user), conn=Depends(get_conn)):
+        """Add someone before their first sign-in, with their customers; roles still come from Keycloak."""
+        _require(user, "ADMIN")
+        names = _customer_names(conn)
+        unknown = sorted(set(body.customer_ids) - set(names))
+        if unknown:
+            raise HTTPException(422, f"unknown customers: {', '.join(unknown)}")
+        email = body.email.strip().lower()
+        with scoped(conn, "app_api", []) as cur:
+            cur.execute("SELECT 1 FROM iam.users WHERE lower(email) = %s", (email,))
+            if cur.fetchone():
+                raise HTTPException(409, "this person is already listed")
+            cur.execute("INSERT INTO iam.users (external_sub, email, display_name) VALUES (%s,%s,%s) "
+                        "RETURNING user_id", (f"pending:{email}", email, body.name))
+            uid = cur.fetchone()["user_id"]
+            cur.execute("INSERT INTO iam.user_customers (user_id, customer_id) SELECT %s, unnest(%s::text[])",
+                        (uid, sorted(set(body.customer_ids))))
+            audit.append(cur, actor_type="USER", actor_id=str(user.user_id), action="ACCESS_PERSON_ADDED",
+                         entity_type="user", entity_id=uid,
+                         details={"customers": sorted(set(body.customer_ids)), "note": body.note})
+        return _json({"user_id": uid})
+
+    @app.get("/api/admin/access-review")
+    def access_review(user: User = Depends(get_user), conn=Depends(get_conn)):
+        _require(user, "ADMIN")
+        from edi_price.iam.access_review import build
+        report = build(conn, s.directory)
+        with scoped(conn, "app_api", []) as cur:
+            cur.execute("SELECT r.period, r.flags, r.note, r.confirmed_at, u.display_name AS confirmed_by "
+                        "FROM ops.access_reviews r JOIN iam.users u ON u.user_id = r.confirmed_by "
+                        "ORDER BY r.confirmed_at DESC LIMIT 12")
+            report["history"] = cur.fetchall()
+        report["due"] = not any(h["period"] == report["period"] for h in report["history"])
+        return _json(report)
+
+    @app.post("/api/admin/access-review/confirm")
+    def confirm_access_review(body: NoteIn, user: User = Depends(get_user), conn=Depends(get_conn)):
+        _require(user, "ADMIN")
+        from edi_price.iam.access_review import build
+        report = build(conn, s.directory)
+        with scoped(conn, "app_api", []) as cur:
+            cur.execute("INSERT INTO ops.access_reviews (period, snapshot, flags, note, confirmed_by) "
+                        "VALUES (%s,%s::jsonb,%s,%s,%s) RETURNING review_id",
+                        (report["period"], json.dumps(report, default=str), len(report["flags"]), body.note,
+                         user.user_id))
+            rid = cur.fetchone()["review_id"]
+            audit.append(cur, actor_type="USER", actor_id=str(user.user_id), action="ACCESS_REVIEW_CONFIRMED",
+                         entity_type="access_review", entity_id=rid,
+                         details={"period": report["period"], "flags": len(report["flags"]), "note": body.note})
+        return _json({"review_id": rid, "period": report["period"], "flags": len(report["flags"])})
+
+    @app.get("/api/admin/alerts")
+    def admin_alerts(user: User = Depends(get_user), conn=Depends(get_conn)):
+        _require(user, "ADMIN")
+        with scoped(conn, "app_api", []) as cur:
+            cur.execute("SELECT alert_id, source, message, detail, status, created_at FROM ops.system_alerts "
+                        "WHERE status = 'OPEN' ORDER BY created_at DESC LIMIT 50")
+            return _json(cur.fetchall())
+
+    @app.post("/api/admin/alerts/{alert_id}/acknowledge")
+    def acknowledge_alert(alert_id: uuid.UUID, body: NoteIn, user: User = Depends(get_user), conn=Depends(get_conn)):
+        _require(user, "ADMIN")
+        with scoped(conn, "app_api", []) as cur:
+            cur.execute("UPDATE ops.system_alerts SET status = 'ACKNOWLEDGED', note = %s, acknowledged_by = %s, "
+                        "acknowledged_at = now() WHERE alert_id = %s AND status = 'OPEN' RETURNING alert_id",
+                        (body.note, user.user_id, alert_id))
+            if cur.fetchone() is None:
+                raise HTTPException(404, "no open alert with that id")
+            audit.append(cur, actor_type="USER", actor_id=str(user.user_id), action="ALERT_ACKNOWLEDGED",
+                         entity_type="system_alert", entity_id=alert_id, details={"note": body.note})
+        return {"acknowledged": True}
 
     @app.get("/api/memory")
     def memory(status: str | None = None, user: User = Depends(get_user), conn=Depends(get_conn)):

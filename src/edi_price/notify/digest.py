@@ -18,12 +18,23 @@ from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
 from edi_price.actions.service import Mailer, default_mailer
+from edi_price.iam.keycloak import DirectoryUnavailable, KeycloakDirectory, directory_from_env
 from edi_price.obs.tracing import span
-from edi_price.paths import data_dir
+from edi_price.paths import SetupError, data_dir
 from edi_price.store import audit
 from edi_price.store.db import connect, scoped
 
 TOP = 5                          # items listed per section; the rest are counted
+
+
+@dataclass
+class DigestResult:
+    sent: list[str] = field(default_factory=list)
+    skipped_nothing: list[str] = field(default_factory=list)
+    skipped_already: list[str] = field(default_factory=list)
+    not_in_keycloak: list[str] = field(default_factory=list)
+    disabled_in_keycloak: list[str] = field(default_factory=list)
+    roles_from: str = "keycloak"
 
 
 @dataclass
@@ -54,17 +65,47 @@ class Person:
     customers: list[str]
 
 
-def people(conn, only_email: str | None = None) -> list[Person]:
+class DigestBlocked(RuntimeError):
+    """Current roles could not be confirmed, so nothing was sent (an admin alert was raised)."""
+
+
+def people(conn, only_email: str | None = None, directory: KeycloakDirectory | None = None,
+           res: DigestResult | None = None) -> list[Person]:
+    """Everyone active here, with their CURRENT roles from Keycloak and the customers those roles give.
+    All lookups happen before anything is sent; DirectoryUnavailable stops the whole run."""
+    res = res if res is not None else DigestResult()
     with scoped(conn, "svc_notify", []) as cur:
         cur.execute("SELECT u.user_id, u.email, u.display_name, "
-                    "coalesce(array_agg(DISTINCT r.role_code) FILTER (WHERE r.role_code IS NOT NULL), '{}') AS roles, "
-                    "coalesce(array_agg(DISTINCT c.customer_id) FILTER (WHERE c.customer_id IS NOT NULL), '{}') AS cust "
+                    "coalesce(array_agg(r.role_code) FILTER (WHERE r.role_code IS NOT NULL), '{}') AS roles "
                     "FROM iam.users u LEFT JOIN iam.user_roles r ON r.user_id = u.user_id "
-                    "LEFT JOIN iam.user_customers c ON c.user_id = u.user_id "
                     "WHERE u.is_active AND u.external_sub NOT LIKE 'pending:%%' AND (%s::text IS NULL OR u.email = %s) "
                     "GROUP BY u.user_id ORDER BY u.email", (only_email, only_email))
-        return [Person(str(r["user_id"]), r["email"], r["display_name"], set(r["roles"]), sorted(r["cust"]))
-                for r in cur.fetchall()]
+        rows = cur.fetchall()
+    out = []
+    for r in rows:
+        roles = set(r["roles"])
+        if directory is not None:
+            live = directory.access(r["email"])
+            if live is None:
+                res.not_in_keycloak.append(r["email"])
+                continue
+            if not live.enabled:
+                res.disabled_in_keycloak.append(r["email"])
+                continue
+            if set(live.roles) != roles:
+                with scoped(conn, "svc_notify", []) as cur:
+                    cur.execute("DELETE FROM iam.user_roles WHERE user_id = %s", (r["user_id"],))
+                    cur.execute("INSERT INTO iam.user_roles (user_id, role_code) SELECT %s, role_code FROM iam.roles "
+                                "WHERE role_code = ANY(%s)", (r["user_id"], sorted(live.roles)))
+                    audit.append(cur, actor_type="SERVICE", actor_id="keycloak", action="ROLE_CHANGE_SEEN",
+                                 entity_type="user", entity_id=r["user_id"],
+                                 details={"before": sorted(roles), "now": sorted(live.roles), "seen_by": "digest"})
+                roles = set(live.roles)
+        with scoped(conn, "svc_notify", []) as cur:
+            cur.execute("SELECT iam.customers_for(%s, %s) AS c", (r["user_id"], sorted(roles)))
+            customers = list(cur.fetchone()["c"])
+        out.append(Person(str(r["user_id"]), r["email"], r["display_name"], roles, customers))
+    return out
 
 
 def _section(cur, key: str, title: str, sql: str, args: tuple, note, by_money: bool = False) -> Section:
@@ -84,8 +125,9 @@ CASE_COLS = ("c.case_id, cu.name AS customer, c.po_number AS po, coalesce(c.amou
 CASE_JOIN = "cases.cases c JOIN master.customers cu ON cu.customer_id = c.customer_id"
 
 
-def collect(conn, p: Person) -> list[Section]:
+def collect(conn, p: Person, today: date | None = None) -> list[Section]:
     """What needs this person today, as the dashboard would show it to them."""
+    today = today or datetime.now(UTC).date()
     with scoped(conn, "app_api", p.customers) as cur:
         cur.execute("SELECT DISTINCT action_type FROM iam.role_limits WHERE role_code = ANY(%s)", (sorted(p.roles),))
         can = {r["action_type"] for r in cur.fetchall()}
@@ -115,6 +157,17 @@ def collect(conn, p: Person) -> list[Section]:
                                 "po_number AS po, 0::numeric AS usd, NULL::date AS ship, reason, file_name "
                                 "FROM ops.file_issues WHERE status = 'OPEN'", (),
                                 lambda r: f"{r['reason']} ({r['file_name']})"))
+        if "ADMIN" in p.roles:
+            out.append(_section(cur, "alerts", "Alerts for an admin",
+                                "SELECT NULL::uuid AS case_id, source AS customer, NULL::text AS po, 0::numeric AS usd, "
+                                "NULL::date AS ship, message FROM ops.system_alerts WHERE status = 'OPEN'", (),
+                                lambda r: r["message"]))
+            cur.execute("SELECT 1 FROM ops.access_reviews WHERE period = %s", (f"{today:%Y-%m}",))
+            if cur.fetchone() is None:
+                review = Section("review", "Access review due this month", total=1)
+                review.items = [Item("", "All people", None, Decimal(0), None,
+                                     "Confirm who can see which customers and approve what.")]
+                out.append(review)
         if "WRITE_MEMORY" in can:
             out.append(_section(cur, "memory", "Lessons waiting for approval",
                                 "SELECT m.source_case_id AS case_id, cu.name AS customer, NULL::text AS po, "
@@ -166,6 +219,8 @@ def render(p: Person, sections: list[Section], dashboard: str, today: date) -> t
                 lines.append(f"    {dashboard}/cases/{it.case_id}")
             elif s.key == "files":
                 lines.append(f"    {dashboard}/files")
+            elif s.key in ("alerts", "review"):
+                lines.append(f"    {dashboard}/admin")
         lines.append("")
     n = len(p.customers)
     lines += [f"Open the dashboard: {dashboard}/", "",
@@ -175,20 +230,38 @@ def render(p: Person, sections: list[Section], dashboard: str, today: date) -> t
     return subject, "\n".join(lines)
 
 
-@dataclass
-class DigestResult:
-    sent: list[str] = field(default_factory=list)
-    skipped_nothing: list[str] = field(default_factory=list)
-    skipped_already: list[str] = field(default_factory=list)
+def _alert(conn, message: str, detail: str) -> None:
+    with scoped(conn, "svc_notify", []) as cur:
+        cur.execute("INSERT INTO ops.system_alerts (source, message, detail) VALUES ('digest', %s, %s) "
+                    "RETURNING alert_id", (message, detail))
+        aid = cur.fetchone()["alert_id"]
+        audit.append(cur, actor_type="SERVICE", actor_id="digest", action="ALERT_RAISED", entity_type="system_alert",
+                     entity_id=aid, details={"message": message})
 
 
 def run_digest(conn, mailer: Mailer, *, today: date | None = None, dashboard: str = "http://localhost:3000",
-               only_email: str | None = None, dry_run: bool = False, echo=print) -> DigestResult:
+               only_email: str | None = None, dry_run: bool = False, echo=print,
+               directory: KeycloakDirectory | None = None) -> DigestResult:
+    """Send each person their digest. Roles come from Keycloak at run time; without the directory only a dry
+    run is possible (and says so). If Keycloak cannot be read, nothing is sent and an admin alert is raised."""
     today = today or datetime.now(UTC).date()
     res = DigestResult()
-    for p in people(conn, only_email):
+    if directory is None:
+        if not dry_run:
+            raise SetupError("The digest needs current roles from Keycloak: set KC_DIRECTORY_CLIENT_SECRET in .env "
+                             "(see .env.example). A --dry-run works without it, using roles from the last sign-in.")
+        res.roles_from = "last_sign_in"
+        echo("Note: KC_DIRECTORY_CLIENT_SECRET is not set, so this dry run uses each person's roles from their last "
+             "sign-in, not current roles from Keycloak.\n")
+    try:
+        everyone = people(conn, only_email, directory, res)
+    except DirectoryUnavailable as e:
+        if not dry_run:
+            _alert(conn, "The daily digest was not sent: current roles could not be read from Keycloak.", str(e))
+        raise DigestBlocked(f"Nothing was sent: {e}") from e
+    for p in everyone:
         with span("digest.person", {"digest.date": str(today)}) as sp:
-            sections = collect(conn, p) if p.roles and p.customers else []
+            sections = collect(conn, p, today) if p.roles else []     # EDI/IT and admins work without customers
             sp.set_attribute("digest.sections", len(sections))
             if not sections:
                 res.skipped_nothing.append(p.email)
@@ -226,9 +299,13 @@ def main() -> None:
     a = ap.parse_args()
     conn = connect()
     try:
-        res = run_digest(conn, default_mailer(data_dir()), today=a.date,
-                         dashboard=a.dashboard, only_email=a.user, dry_run=a.dry_run)
+        res = run_digest(conn, default_mailer(data_dir()), today=a.date, dashboard=a.dashboard,
+                         only_email=a.user, dry_run=a.dry_run, directory=directory_from_env())
+    except DigestBlocked as e:
+        raise SystemExit(f"error: {e}. An admin alert was raised in the dashboard.") from None
     finally:
         conn.close()
     print(json.dumps({"sent": len(res.sent), "nothing_to_send": len(res.skipped_nothing),
-                      "already_sent_today": len(res.skipped_already)}, indent=2))
+                      "already_sent_today": len(res.skipped_already), "roles_from": res.roles_from,
+                      "disabled_in_keycloak": len(res.disabled_in_keycloak),
+                      "not_in_keycloak": len(res.not_in_keycloak)}, indent=2))

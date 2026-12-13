@@ -36,7 +36,7 @@ function Gate({ children }: { children: ReactNode }) {
   return <Frame>{children}</Frame>;
 }
 
-type Me = { name: string; email: string; roles: string[]; customers: string[] };
+type Me = { name: string; email: string; roles: string[]; customers: string[]; all_customers?: boolean };
 
 function Frame({ children }: { children: ReactNode }) {
   const { logout } = useAuth();
@@ -61,6 +61,7 @@ function Frame({ children }: { children: ReactNode }) {
     ["/", "Needs your input", waiting], ["/cases", "Cases", null], ["/billing", "Before billing", null],
     ["/memory", "What we learned", null], ...(handlesFiles ? [["/files", "Files to decide", files] as
       [string, string, number | null]] : []),
+    ...(me?.roles.includes("ADMIN") ? [["/admin", "People and access", null] as [string, string, number | null]] : []),
   ];
   const current = (href: string) => (href === "/" ? path === "/" : path.startsWith(href));
   return (
@@ -76,7 +77,8 @@ function Frame({ children }: { children: ReactNode }) {
         <div className="who">
           <strong>{me?.name ?? "…"}</strong>
           {me ? <div>{me.roles.map(say).join(", ")}</div> : null}
-          {me ? <div>{me.customers.length} {me.customers.length === 1 ? "customer" : "customers"}</div> : null}
+          {me ? <div>{me.all_customers ? "All customers" : `${me.customers.length} ${me.customers.length === 1 ?
+            "customer" : "customers"}`}</div> : null}
           <div><button className="link" onClick={logout}>Sign out</button></div>
         </div>
       </nav>

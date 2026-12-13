@@ -81,14 +81,12 @@ D&H and Kohl's. Kroger's 850 PDF guides were read for notes only. As before, the
 | `SAC-01` = `N` (information only) or `C` (charge) | Walmart, Kohl's | New config field `allowances.indicator` (e.g. `SAC.01`): `N` is skipped, `C` sends the line to a person (`CHARGE_SENT`) |
 | Allowance as a total (SAC-05) or percent (SAC-07) with no per-unit rate | Costco, Kohl's | Line goes to a person (`ALLOWANCE_NOT_PER_UNIT`); the rest of the PO is still checked. Before, the whole file was quarantined |
 | Segment terminator `!`, or CR/LF with no terminator character | Aldi, Walmart, Kohl's | Already read from the ISA; now covered by tests |
-| Store distribution (`SDQ`) under each line | Fred Meyer, Kohl's | Not split per store; the order is priced at the ship-to in `N1` (or escalates when there is none) |
+| Store distribution (`SDQ`) under each line | Fred Meyer, Kohl's | Not split per store, by decision (2026-12-13): goods go to the DC in `N1*ST`, so the DC's freight (ZOKF) applies; with no ship-to the party escalates |
 | Buyer-only party (`N1*BY`), delivery party (`N1*DA`), ship-to with no ID | Target, Aldi, Newegg | Per-partner qualifiers in the config; no ID means the party escalates, never guessed |
 | Retail price in `CTP*RS` next to the cost price | Albertsons, Target, Kohl's | Ignored; only PO1-04 is the price the customer will pay |
 
 ### Still open (second batch)
 
-- Store-level pricing from `SDQ`: if a customer's freight (ZOKF) differs by store, each store's quantity would need
-  its own expected net. Today the DC price is used.
 - Percent or total allowances could be turned into a rate per unit (total ÷ quantity, or percent × price); that is a
   business rule to agree with Sales before code does it.
 - Charges on the line (`SAC*C`) could map to ZOKF/ZOKT one day; for now a person decides.

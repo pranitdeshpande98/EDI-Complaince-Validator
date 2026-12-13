@@ -4,6 +4,10 @@ Newest first. Each entry: decision, reason.
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-12-12 | Allowance rates are stored as a positive amount off the price, whatever sign the partner sends | A real 875 sample sends `-4.8`; subtracting it raised the customer net |
+| 2026-12-12 | An order-level allowance (G72/SAC before the first line) escalates every line of the PO | Code cannot split a PO-level amount across lines; checking lines without it gives false results |
+| 2026-12-12 | Synthetic 875s follow UCS element positions (G68-05/06, G72-05/06/07) | Matches real implementation guides, so the same configs work on real files |
+| 2026-12-12 | Partners that send no price in the 875 (e.g. "PRICING NOT SENT") are checked only at the billing stage | Nothing to compare at order time |
 | 2026-12-12 | Hand-written result recorded as 16 / 20 (OpenAI); HW-001 and HW-002 stay as known gaps, not fixed against the held-out cases | Changing the tester to pass them would turn them into development cases |
 | 2026-12-12 | ANOMALY is flagged only on rows that are new or changed since the last approved sheet | An approved, unchanged row was already reviewed; re-flagging it on every version is noise |
 | 2026-12-12 | The sheet numbers check accepts numbers from candidates and from any tool result (price history, documents) | The agent is told to use those tools; the old check counted their numbers as invented |

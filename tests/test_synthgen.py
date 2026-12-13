@@ -73,7 +73,7 @@ def test_parties_and_items_trace_to_master_data(dataset):
             if s[0] not in ("PO1", "G68"):
                 continue
             line += 1
-            qual, pid = (s[6], s[7]) if s[0] == "PO1" else (s[4], s[5])
+            qual, pid = (s[6], s[7]) if s[0] == "PO1" else (s[5], s[6])   # UCS: G68-05 qualifier, G68-06 ID
             ok = (qual == "UK" and pid in gtins) or (qual == "VN" and pid in materials) or \
                  (qual == "IN" and any(item == pid for _, item in knmt))
             assert ok or (po, line) in unpriced, f"unresolvable item {qual}:{pid} in {f.name}"

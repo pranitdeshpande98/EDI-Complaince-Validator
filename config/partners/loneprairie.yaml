@@ -20,8 +20,8 @@ lines:
   qty: G68.01
   uom: G68.02
   unit_price: G68.03
-  product_qualifier: G68.04
-  product_id: G68.05
+  product_qualifier: G68.05
+  product_id: G68.06
   product_id_type: UK
 uom_map:
   CA: CS
@@ -30,8 +30,8 @@ price_basis: per_case
 allowances:
   segment: G72
   code: G72.01
-  rate: G72.03
-  uom: G72.04
+  rate: G72.05
+  uom: G72.07
   code_map:
     0880: C310
     '0450': A260

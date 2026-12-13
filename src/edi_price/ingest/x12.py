@@ -180,14 +180,18 @@ def parse_x12(text: str, configs: dict[str, PartnerConfig]) -> ParsedPO:
                 product_qualifier=_ref(s, lm.product_qualifier) or "", product_id=_ref(s, lm.product_id) or ""))
         elif s[0] == am.segment:
             if not lines:
-                warnings.append("ALLOWANCE_BEFORE_FIRST_LINE")
+                # order-level allowance (e.g. G72*97*02******-678760): code cannot split it across lines fairly
+                warnings.append(f"HEADER_ALLOWANCE:{_ref(s, am.code) or ''}")
                 continue
             code = _ref(s, am.code) or ""
             cond = am.code_map.get(code)
             if cond is None:
                 warnings.append(f"UNKNOWN_ALLOWANCE_CODE:{code}")
             lines[-1].allowances.append(ParsedAllowance(
-                partner_code=code, condition_code=cond, rate=_dec(_ref(s, am.rate), "allowance rate"),
+                partner_code=code, condition_code=cond,
+                # partners send allowances as negative (G72*97*02***-4.8) or positive (SAC*A ... 4.80); every
+                # mapped code is an allowance, so store the amount taken off the price
+                rate=abs(_dec(_ref(s, am.rate), "allowance rate")),
                 uom=_ref(s, am.uom)))
     if not lines:
         raise X12Error("NO_LINES", "transaction has no line items")

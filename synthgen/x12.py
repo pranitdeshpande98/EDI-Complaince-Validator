@@ -60,9 +60,9 @@ def render(po: PO, master: Master, ctrl: int) -> str:
             for cond, rate in ln.allowances_sent:
                 segs.append(f"SAC*A*{_allowance_code(cfg, cond)}******{_fmt(rate)}*{uom}")
         else:
-            segs.append(f"G68*{ln.qty}*{uom}*{_fmt(ln.unit_price_sent)}*{qual}*{pid}")
+            segs.append(f"G68*{ln.qty}*{uom}*{_fmt(ln.unit_price_sent)}**{qual}*{pid}")   # UCS: G68-04 is the U.P.C. case code
             for cond, rate in ln.allowances_sent:
-                segs.append(f"G72*{_allowance_code(cfg, cond)}*02*{_fmt(rate)}*{uom}")
+                segs.append(f"G72*{_allowance_code(cfg, cond)}*02***-{_fmt(rate)}*{ln.qty}*{uom}")  # UCS: rate in G72-05, sent negative
     if cfg.doc_type == "850":
         segs.append(f"CTT*{len(po.lines)}")
     segs.append(f"SE*{len(segs) + 1}*0001")

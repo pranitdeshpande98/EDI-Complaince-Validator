@@ -20,8 +20,8 @@ def _x12(body: list[str], sender_q="08", sender="6111000101", gs="OG", ver="0040
 
 BODY = ["G50*N*20260601*NS700001", "G62*10*20260604", "N1*BT*NorthStar*1*011111111",
         "N1*ST*NorthStar DC*1*022222222", "FOB*CC",
-        "G68*10*CA*25.40*UK*10799999000012", "G72*TPR*02*0.80*CA",
-        "G68*5*CA*30.00*UK*10799999000029"]
+        "G68*10*CA*25.40**UK*10799999000012", "G72*TPR*02***-0.80*10*CA",
+        "G68*5*CA*30.00**UK*10799999000029"]
 
 
 def test_parses_875_with_allowance_and_pickup():
@@ -61,3 +61,36 @@ def test_partner_doc_type_must_match():
     with pytest.raises(X12Error) as e:
         parse_x12(text, CFG)
     assert e.value.code == "DOC_TYPE"
+
+
+def test_ucs_875_layout_from_a_real_partner_guide(tmp_path):
+    """Shape of a real 875 sample (fictional values): standard UCS positions, negative allowance rates,
+    DUNS+4, pick-up in G66, and an order-level G72 before the first line."""
+    from pathlib import Path
+
+    from edi_price.config.models import load_partner_configs
+    from edi_price.ingest.x12 import parse_x12
+    (tmp_path / "ucs.yaml").write_text("""
+partner_id: ucs_sample
+name: UCS layout sample
+version: 1
+doc_type: '875'
+x12_version: '004010'
+isa_sender: {qualifier: ZZ, id: UCSSAMPLE}
+gs_id: UCSSAMPLE
+sold_to: [{customer_id: '999001', name: Sample}]
+header: {po_number: G50.03, po_date: G50.02, duns_qualifier: '9'}
+lines: {segment: G68, qty: G68.01, uom: G68.02, unit_price: G68.03, product_qualifier: G68.05,
+        product_id: G68.06, product_id_type: UK}
+uom_map: {CA: CS}
+allowances: {segment: G72, code: G72.01, rate: G72.05, uom: G72.07, code_map: {'97': C310}}
+pickup_indicator: {segment: G66, element: G66.02, values: [H]}
+""")
+    text = (Path(__file__).parent / "fixtures" / "ucs_875_layout.x12").read_text()
+    po = parse_x12(text, load_partner_configs(tmp_path))
+    assert po.ship_to_duns == "0999999990005" and po.bill_to_duns == "0999999990000"
+    assert po.pickup and po.requested_ship_date.isoformat() == "2026-12-03"
+    assert [ln.product_id for ln in po.lines] == ["00099999000011", "00099999000028"]
+    allowance = po.lines[1].allowances[0]
+    assert allowance.condition_code == "C310" and str(allowance.rate) == "4.8"   # sent as -4.8, taken off the price
+    assert "HEADER_ALLOWANCE:97" in po.warnings                                 # order-level amount, not dropped silently

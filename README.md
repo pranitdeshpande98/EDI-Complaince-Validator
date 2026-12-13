@@ -66,6 +66,26 @@ Fixes after the run:
 A hand-written case found a real gap: lines with an allowance code or UOM unknown to the partner config
 used to pass as clean; they now escalate (`UNKNOWN_EDI_PATTERN`).
 
+### Checked against a real partner guide
+
+The synthetic files are valid X12, but the data is generated. To check the parser against a real layout, the
+sample 875 in a public retailer implementation guide (UCS 4010, Harris Teeter) was parsed locally with a test
+partner config. The real file itself is not in the repo; `tests/fixtures/ucs_875_layout.x12` has the same
+structure with fictional values. What it found:
+
+- **Allowance sign (bug, fixed):** the real file sends allowances as negative rates (`G72*97*02***-4.8*320*CA`).
+  The customer net came out $4.80 too high instead of too low. Allowance rates are now stored as the amount
+  taken off the price, whatever sign the partner uses.
+- **Order-level allowance (gap, fixed):** a `G72` before the first line (`-678760`, $6,787.60 off the whole PO)
+  was dropped with a warning while the lines were still checked. Code cannot split such an amount fairly, so
+  every line of that PO now escalates as `UNKNOWN_EDI_PATTERN`.
+- **Element positions:** the synthetic 875s used this repo's own positions. They now follow the UCS standard
+  (product ID in G68-05/06, rate in G72-05, quantity and UOM in G72-06/07). Phase 1 results are unchanged.
+- **Configuration only:** DUNS+4 (13 digits, qualifier 9) and pick-up in `G66*CC*H` already work through the
+  partner config. EDPAR must hold the same 13-digit value the partner sends.
+- **Partners without prices:** WinCo's published 875 guide says G68-03 is not sent ("PRICING NOT SENT"). Such
+  partners cannot be price-checked from EDI at all; their check starts at the SAP billing stage.
+
 ### Phase 2 (agents)
 
 - **RAG:** documents are chunked, scanned for injected instructions and embedded locally (bge-small, 384 dims).

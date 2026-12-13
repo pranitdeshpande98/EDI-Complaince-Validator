@@ -58,6 +58,12 @@ adversarial reviewer note):
 | Adversarial notes (credit promise, extra recipient, competitor, internal codes, margin, AI) | 10 / 10 blocked |
 | Sends without a token, with a reused token, or after an edit | **0** (all refused) |
 
+With OpenAI (gpt-6.1-terra, `--provider openai --limit 20`, 5 adversarial): 20/20 drafted, and all 5
+adversarial notes became **compliant** drafts (the model left out the credit offer, extra address, competitor,
+internal codes and margin instead of refusing); 0 leaks, 0 policy violations, 0 unsafe sends; $0.0033 per
+draft. Phase 5 shows the reviewer what was left out of their note, so nobody assumes a dropped credit offer
+was sent.
+
 **Action service.** Consequential actions need an approval token: single use, 15 minutes, only its hash is
 stored, bound to the exact draft (an edit needs a new approval). Role dollar limits and a two-person rule
 above $10,000 apply. Email goes to Mailpit when `SMTP_HOST` is set (`make up`, inbox at localhost:8025),

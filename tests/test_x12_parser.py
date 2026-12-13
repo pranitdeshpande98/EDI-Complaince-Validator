@@ -193,3 +193,100 @@ def test_unexpected_errors_quarantine_instead_of_crashing():
     bad = _x12(BODY).replace("G68*10*CA*25.40", "G68*ten*CA*25.40")
     with pytest.raises(X12Error):
         parse_x12(bad, CFG)
+
+
+# ---- second batch of published samples (2026-12-13), all values fictional -------------------------------
+def _doc(sender, segs, term="~", el="*"):
+    body = [f"GS{el}PO{el}{sender}{el}SUPPLIER{el}20260101{el}0900{el}1{el}X{el}004010", *segs,
+            f"GE{el}1{el}1", f"IEA{el}1{el}000000001"]
+    if term in "\r\n":                          # CR/LF only, no "~" (Walmart, Kohl's)
+        return _isa(sender, el, term="\r") + "\n" + "\r\n".join(body) + "\r\n"
+    return _isa(sender, el, term) + "\r\n" + f"{term}\r\n".join(body) + term
+
+
+def _tx(*segs):
+    out = ["ST*850*0001", "BEG*00*SA*PO42**20260101", "N1*ST*STORE*91*555", *segs]
+    return out + [f"SE*{len(out) + 1}*0001"]
+
+
+def test_product_pair_is_found_whatever_its_position(tmp_path):
+    """Newegg-style lines send VP/UP/MG pairs in a different order on each line; Albertsons-style lines put a
+    case code (UA) first and the buyer item (IN) second."""
+    lines = {**PO1, "product_id_type": "UP"}
+    cfgs = _cfg(tmp_path, "850", "PAIRS", lines, SAC, BEG, FOB)
+    po = parse_x12(_doc("PAIRS", _tx("PO1*1*5*EA*16.30*PE*VP*X-1*UP*000000000017*MG*X-1",
+                                     "PO1*2*2*EA*11.79*PE*VP*X-2*MG*X-2*UP*000000000024",
+                                     "PO1*3*1*EA*9.99*PE*VP*X-3")), cfgs)
+    assert [(ln.product_qualifier, ln.product_id) for ln in po.lines] == [
+        ("UP", "000000000017"), ("UP", "000000000024"), ("VP", "X-3")]     # UPC not sent: pair as configured
+
+
+def test_crlf_terminators_trailing_spaces_and_information_only_sac(tmp_path):
+    """Walmart-style: no "~", segments end with CR/LF, trailing spaces, and SAC*N lines that move no money."""
+    sac = {**SAC, "indicator": "SAC.01"}
+    cfgs = _cfg(tmp_path, "850", "CRLF", {**PO1, "product_id_type": "UP"}, sac, BEG, FOB)
+    po = parse_x12(_doc("CRLF", _tx("PO1*1*1*EA*23.50*QE*BP*777*UP*000000000031*VP*AB-1 ",
+                                    "SAC*N*D340******33.63****15", "SAC*A*C310***100***1.00****02"), term="\r"), cfgs)
+    ln = po.lines[0]
+    assert ln.product_id == "000000000031" and ln.unit_price is not None and str(ln.unit_price) == "23.50"
+    assert [(a.partner_code, str(a.rate)) for a in ln.allowances] == [("C310", "1.00")]
+    assert not po.warnings
+
+
+def test_charge_and_allowance_without_unit_rate_go_to_a_person(tmp_path):
+    """Costco-style SAC with only a total and a percent in the description, and a charge (SAC*C) on a line:
+    the PO is kept, and that line is marked for a person instead of a guessed net price."""
+    from edi_price.ingest.x12 import line_review, parse_interchange
+    sac = {**SAC, "indicator": "SAC.01", "code_map": {"C310": "C310", "ZZZZ": "C310"}}
+    cfgs = _cfg(tmp_path, "850", "TOTALS", PO1, sac, BEG, FOB)
+    text = _doc("TOTALS", _tx("SAC*A*ZZZZ***50000*******02***LOT DISC - 5%",
+                              "PO1*1*250*EA*14.00**VN*111", "SAC*A*ZZZZ***3500*******02***DISC% - 1.00",
+                              "PO1*2*10*CA*20.00**VN*222", "SAC*C*D240***500***0.50****02",
+                              "PO1*3*4*CA*9.00**VN*333", "SAC*A*C310***400***1.00****02"))
+    [po] = parse_interchange(text, cfgs)
+    assert "HEADER_ALLOWANCE:ZZZZ" in po.warnings
+    assert line_review(po.warnings, 1) == ["ALLOWANCE_NOT_PER_UNIT:1:ZZZZ"]
+    assert line_review(po.warnings, 2) == ["CHARGE_SENT:2:D240"]
+    assert line_review(po.warnings, 3) == [] and str(po.lines[2].allowances[0].rate) == "1.00"
+    assert po.lines[0].allowances == [] and po.lines[1].allowances == []
+
+
+def test_bang_terminator_pallets_and_no_price(tmp_path):
+    """Aldi-style: "!" as the segment terminator, orders in pallets, no price on any line."""
+    cfgs = _cfg(tmp_path, "850", "BANG", {**PO1, "product_id_type": "IN"}, SAC, BEG, FOB,
+                uom_map={"CA": "CS", "PL": "PAL"})
+    po = parse_x12(_doc("BANG", _tx("PO1*1*10.000*PL***IN*12345*CR*XY-1", "PO1**136*CA***IN*51058"), term="!"),
+                   cfgs)
+    assert [(ln.sap_uom, ln.unit_price, ln.product_id) for ln in po.lines] == [("PAL", None, "12345"),
+                                                                                ("CS", None, "51058")]
+    assert po.warnings == ["PRICE_NOT_SENT:1", "PRICE_NOT_SENT:2"]
+
+
+@pytest.mark.parametrize("text", [
+    "BEG*00*DS*1111111**20260101~N1*BT*CHAIN~PO1*1*1*EA*10.0**UP*000000000017~CTT*1~",     # fragment, no envelope
+    "ST*850*0001~BEG*00*SA*PO1**20260101~PO1*1*1*EA*6.9**UP*1~CTT*1~SE*5*0001~",           # ST/SE only
+])
+def test_files_without_an_interchange_envelope_are_quarantined(text):
+    with pytest.raises(X12Error) as e:
+        parse_x12(text, CFG)
+    assert e.value.code == "NOT_X12"
+
+
+def test_pipeline_sends_lines_marked_for_review_to_a_person(tmp_path):
+    """The line with a total-only allowance and the line with a charge escalate; the plain line is checked."""
+    from types import SimpleNamespace
+
+    from edi_price.ingest.x12 import parse_interchange
+    from edi_price.matching.parties import ResolvedLine, ResolvedPO
+    from edi_price.pipeline.early_warning import Pipeline
+    sac = {**SAC, "indicator": "SAC.01"}
+    cfgs = _cfg(tmp_path, "850", "REVIEW", PO1, sac, BEG, FOB)
+    [po] = parse_interchange(_doc("REVIEW", _tx("PO1*1*2*CA*14.00**VN*111", "SAC*A*C310***3500",
+                                                "PO1*2*1*CA*20.00**VN*222", "SAC*C*C310***500***0.50",
+                                                "PO1*3*1*CA*9.00**VN*333")), cfgs)
+    rpo = ResolvedPO(po, "999000", "999000-1", [ResolvedLine(i, f"M{i}", "VN") for i in (1, 2, 3)])
+    checked = []
+    fake = SimpleNamespace(versions={id(rpo): 1}, _context=lambda r, n, idoc=None: checked.append(n))
+    out = Pipeline.early_warning(fake, rpo)
+    assert [r.escalate for r in out[:2]] == ["UNKNOWN_EDI_PATTERN", "UNKNOWN_EDI_PATTERN"]
+    assert checked == [3] and out[2].escalate == "NO_PRICE_ROW"            # line 3 went on to the price lookup

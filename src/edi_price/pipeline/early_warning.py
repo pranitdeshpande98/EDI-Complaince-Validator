@@ -15,7 +15,7 @@ from edi_price.domain.tools import PriceCandidate
 from edi_price.ingest.registry import FileRegistry
 from edi_price.ingest.router import FileIssue, Router
 from edi_price.ingest.sap_exports import BlockedLine, MasterData, read_blocked
-from edi_price.ingest.x12 import X12Error, parse_interchange
+from edi_price.ingest.x12 import X12Error, line_review, parse_interchange
 from edi_price.matching.parties import ResolvedPO, resolve_po
 from edi_price.matching.sap_match import BlockedMatch, index_pos, match_blocked
 from edi_price.paths import Layout
@@ -141,8 +141,10 @@ class Pipeline:
                 out.append(LineResult(**base, flagged=False))
                 continue
             header_allowance = any(w.startswith("HEADER_ALLOWANCE") for w in rpo.parsed.warnings)
-            if raw.sap_uom is None or header_allowance or any(a.condition_code is None for a in raw.allowances):
-                # a UOM or allowance code the partner config does not know: never guess, ask EDI/IT
+            if (raw.sap_uom is None or header_allowance or any(a.condition_code is None for a in raw.allowances)
+                    or line_review(rpo.parsed.warnings, res.line_no)):
+                # a UOM or allowance code the config does not know, or an allowance with no per-unit rate or a
+                # charge on the line: never guess, ask EDI/IT
                 out.append(LineResult(**base, flagged=True, escalate="UNKNOWN_EDI_PATTERN"))
                 continue
             ctx = self._context(rpo, res.line_no)

@@ -240,7 +240,7 @@ class ConclusionIn(BaseModel):
 
 
 class DraftEditIn(BaseModel):
-    subject: str = Field(max_length=150)
+    subject: str = Field(max_length=150, pattern=r"^[^\x00-\x1f\x7f]*$")      # one line: no header smuggling
     body: str = Field(max_length=4000)
 
 

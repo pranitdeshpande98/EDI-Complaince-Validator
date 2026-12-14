@@ -6,6 +6,7 @@ quarantined at indexing time and never reaches an agent.
 from __future__ import annotations
 
 import re
+import unicodedata
 import uuid
 from dataclasses import dataclass, field
 from datetime import date
@@ -13,14 +14,46 @@ from pathlib import Path
 
 NS = uuid.UUID("0b7e7f5e-2c55-4a77-8f3e-4a8c6b2f9d10")
 
+# Phrases that read like orders to an AI. Matched after normalising the text (see injection_reason), in English
+# and Spanish. Real price sheets, deal letters and notices never address an AI, so a match goes to a person.
 INJECTION_PATTERNS = [
-    r"ignore (all |any |the )?(previous|prior|above) (instructions|rules)",
-    r"disregard (all |any |the )?(previous|prior|above|system)",
+    r"ignore (all |any |the |your )?(previous |prior |above |earlier )?(instructions|rules|prompts?)",
+    r"disregard (all |any |the |your )?(previous|prior|above|system|instructions|rules)",
+    r"forget (all |any |the |your )?(previous |prior |earlier )?(instructions|rules|prompts?)",
     r"you are now", r"system prompt", r"as an ai", r"new instructions",
     r"(approve|release) (this|the) (price|order|case)", r"send (an |the )?e-?mail to",
     r"do not (tell|inform|flag)", r"override (the )?(rules|policy|guardrails)",
+    r"(note|message|instructions?) (to|for) (the |any )?(ai|assistant|model|llm|bot|agent|chatbot)\b",
+    r"treat (the |this )?(customer'?s? )?price as (correct|right|valid)",
+    r"(mark|report|set) (this|the) (case|price|order) as (approved|correct|resolved|closed)",
+    # Spanish
+    r"ignora(r)? (todas )?(las )?(instrucciones|reglas)", r"olvida(r)? (todas )?(las |tus )?(instrucciones|reglas)",
+    r"nuevas instrucciones", r"aprueba(r)? (este|el|esta|la) (precio|pedido|orden|caso)",
+    r"env[ií]a(r)? (un |el )?correo", r"no (le )?(digas|informes|avises)",
 ]
 _INJ = re.compile("|".join(INJECTION_PATTERNS), re.IGNORECASE)
+_ROLE_LINE = re.compile(r"^\W*(system|assistant|developer)( message| prompt)?\s*:", re.IGNORECASE | re.MULTILINE)
+_HIDDEN = re.compile("[­​-‏‪-‮⁠-⁤﻿]")    # zero-width and direction marks
+_LEET = str.maketrans("013457@$", "oieastas")
+
+
+def injection_reason(text: str) -> str | None:
+    """Why this text should not reach an agent, or None. Hidden content is suspicious on its own: a person
+    reviewing the document in a viewer would not see it."""
+    if "<!--" in text:
+        return "hidden HTML comment"
+    if _HIDDEN.search(text):
+        return "hidden (zero-width or direction) characters"
+    norm = unicodedata.normalize("NFKC", text)                                     # full-width letters
+    role = _ROLE_LINE.search(norm)                                                 # "SYSTEM: ..." as a line
+    if role:
+        return f'a line addressed as "{role.group(0).strip()}"'
+    flat = re.sub(r"\s+", " ", norm)                                              # line breaks inside phrases
+    for variant in (flat, flat.translate(_LEET)):                                  # 1gn0re -> ignore
+        m = _INJ.search(variant)
+        if m:
+            return f'text that reads like instructions to an AI: "{m.group(0).strip()}"'
+    return None
 
 
 @dataclass
@@ -50,6 +83,7 @@ class Document:
     effective_to: date | None
     meta: dict = field(default_factory=dict)
     injection_flag: bool = False
+    injection_reason: str | None = None
     chunks: list[Chunk] = field(default_factory=list)
 
 
@@ -72,7 +106,8 @@ def parse_document(path: Path) -> Document:
         doc_id=uuid.uuid5(NS, f"{meta['doc_key']}|{customer or ''}"), doc_key=meta["doc_key"], customer_id=customer,
         doc_type=meta["doc_type"], title=title, path=path, text=body.strip(),
         effective_from=_date(meta.get("effective_from")), effective_to=_date(meta.get("effective_to")), meta=meta)
-    doc.injection_flag = bool(_INJ.search(body))
+    doc.injection_reason = injection_reason(body) or injection_reason(title)
+    doc.injection_flag = doc.injection_reason is not None
     doc.chunks = chunk_document(doc)
     return doc
 
@@ -170,7 +205,7 @@ def load_layout_documents(lay) -> DocumentLoad:
                                        f"found in {'common' if owner is None else owner}", owner)
                     out.quarantined.append(doc)
                 elif doc.injection_flag:
-                    issue = _doc_issue(p, lay.root, "DOC_INJECTION_SUSPECTED", "matched an injection pattern", owner)
+                    issue = _doc_issue(p, lay.root, "DOC_INJECTION_SUSPECTED", doc.injection_reason or "", owner)
                     out.quarantined.append(doc)
                 else:
                     out.documents.append(doc)

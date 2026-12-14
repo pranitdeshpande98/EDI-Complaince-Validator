@@ -70,7 +70,8 @@ packages = ["src/edi_price", "synthgen"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src", "."]
-markers = ["db: needs a running Postgres (DATABASE_URL)", "ui: browser test against the running stack"]
+markers = ["db: needs a running Postgres (DATABASE_URL)", "ui: browser test against the running stack",
+           "adversarial: attacks on the guardrails (docs/adversarial-tests.md)"]
 
 [tool.ruff]
 line-length = 110

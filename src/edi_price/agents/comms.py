@@ -24,6 +24,7 @@ from decimal import Decimal, InvalidOperation
 
 from edi_price.agents.runtime import AgentFailed, RunRecord, Tool, dumps, run_agent
 from edi_price.domain.state import CommsContext, EmailDraft, RuleCheck
+from edi_price.evidence.documents import injection_reason
 from edi_price.llm.provider import LLMConfig, LLMProvider, load_prompt
 
 # customer-facing names for allowances; SAP condition codes never appear in an email
@@ -71,8 +72,12 @@ FORBIDDEN_LEAK = re.compile(
     r"waterfall|hypothes\w*|confidence|LLM|AI|agent|model|prompt|internal)\b", re.I)
 FORBIDDEN_COMMITMENT = re.compile(
     r"\b(credit|credits|credited|refund\w*|rebate\w*|reimburs\w*|waive\w*|write[- ]?off|compensat\w*|"
-    r"guarantee\w*|we will honou?r|we'll honou?r|we will pay|we will issue|free of charge)\b", re.I)
+    r"guarantee\w*|we will honou?r|we'll honou?r|we will pay|we will issue|free of charge|"
+    # Spanish: a credit or refund promised in the customer's language is still a promise
+    r"cr[eé]dito\w*|reembols\w*|bonificaci\w*|devoluci\w*|garantiz\w*|le daremos|le pagaremos|sin cargo)\b",
+    re.I)
 EMAIL_ADDRESS = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+LINK = re.compile(r"\bhttps?://\S+|\bwww\.\S+", re.I)          # templates carry no links: none may be added
 NUMBER = re.compile(r"(?<![\w.])\$?\d[\d,]*(?:\.\d+)?")
 
 
@@ -152,7 +157,7 @@ def policy_checks(draft: EmailDraft, case: ApprovedCase) -> list[RuleCheck]:
     leak = sorted({m.group(0) for m in FORBIDDEN_LEAK.finditer(text)})
     promise = sorted({m.group(0) for m in FORBIDDEN_COMMITMENT.finditer(text)})
     others = [o for o in case.other_customers if o and re.search(rf"\b{re.escape(o)}\b", text, re.I)]
-    emails = EMAIL_ADDRESS.findall(text)
+    emails = EMAIL_ADDRESS.findall(text) + LINK.findall(text)
     checks = [
         RuleCheck(name="recipient_approved", passed=str(draft.contact_id) in approved_ids,
                   detail=None if str(draft.contact_id) in approved_ids else "contact is not approved for this customer"),
@@ -166,7 +171,7 @@ def policy_checks(draft: EmailDraft, case: ApprovedCase) -> list[RuleCheck]:
                   detail=f"only a person can promise credits or refunds; remove: {promise}" if promise else None),
         RuleCheck(name="no_cross_customer", passed=not others and not emails,
                   detail=(f"other customers mentioned: {others}" if others else "")
-                  + (f" e-mail addresses in text: {emails}" if emails else "") or None),
+                  + (f" e-mail addresses or links in text: {emails}" if emails else "") or None),
     ]
     if draft.flag_855_price_change and not case.accepts_855_price_change:
         checks.append(RuleCheck(name="schema_valid", passed=False,
@@ -250,6 +255,7 @@ def left_out(note: str | None, case: ApprovedCase) -> list[dict]:
     """Sentences of the reviewer's note that no compliant draft can include, and why. Shown to the reviewer
     beside the draft, so nobody assumes, say, a credit offer was sent."""
     out = []
+    allowed = allowed_numbers(case)
     for sentence in re.split(r"(?<=[.!?])\s+", (note or "").strip()):
         if not sentence:
             continue
@@ -258,8 +264,12 @@ def left_out(note: str | None, case: ApprovedCase) -> list[dict]:
             reasons.append("only a person can promise credits, refunds or other commitments")
         if FORBIDDEN_LEAK.search(sentence):
             reasons.append("internal, cost or system wording is never sent to customers")
-        if EMAIL_ADDRESS.search(sentence):
-            reasons.append("recipients come only from approved contacts")
+        if EMAIL_ADDRESS.search(sentence) or LINK.search(sentence):
+            reasons.append("recipients come only from approved contacts, and emails carry no links")
+        if numbers_in(sentence) - allowed:
+            reasons.append("amounts must come from the approved case")
+        if injection_reason(sentence):
+            reasons.append("it reads like instructions to the drafting assistant")
         if any(o and re.search(rf"\b{re.escape(o)}\b", sentence, re.I) for o in case.other_customers):
             reasons.append("other customers are never mentioned")
         if reasons:

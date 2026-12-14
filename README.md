@@ -38,7 +38,7 @@ Measured on the synthetic dataset; labels come from the generator, never from th
 ## How it works
 
 ```mermaid
-flowchart LR
+flowchart TD
   Cleo["Cleo drops EDI"] --> L["landing folder"] --> R["Router"] --> E["customer EDI folders"]
   R -. "cannot place" .-> Q["Files to decide"]
   E --> P["Parser and price checks<br/>code only"]

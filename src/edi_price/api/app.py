@@ -149,6 +149,9 @@ def get_user(claims: dict = Depends(current_claims), conn=Depends(get_conn)) -> 
     if not user.roles:
         raise HTTPException(403, "no role in this application")
     with scoped(conn, "app_api", []) as cur:
+        # the dashboard sends several requests at once; on a first sign-in each would create the user and its
+        # roles. One person's requests take turns here (until this transaction ends); different people do not wait.
+        cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 7204))", (f"user:{user.sub}",))
         cur.execute("SELECT user_id, is_active FROM iam.users WHERE external_sub = %s", (user.sub,))
         row = cur.fetchone()
         if row is None:     # an admin may have assigned customers before the first login: claim that row
@@ -158,12 +161,15 @@ def get_user(claims: dict = Depends(current_claims), conn=Depends(get_conn)) -> 
             row = cur.fetchone()
         if row is None:
             cur.execute("INSERT INTO iam.users (external_sub, email, display_name) VALUES (%s,%s,%s) "
-                        "ON CONFLICT (external_sub) DO NOTHING RETURNING user_id, is_active",
+                        "ON CONFLICT DO NOTHING RETURNING user_id, is_active",
                         (user.sub, user.email, user.name))
             row = cur.fetchone() or {"user_id": None, "is_active": True}
             if row["user_id"] is None:
                 cur.execute("SELECT user_id, is_active FROM iam.users WHERE external_sub = %s", (user.sub,))
                 row = cur.fetchone()
+            if row is None:     # the e-mail belongs to another Keycloak account (e.g. re-created): never merge
+                raise HTTPException(409, "This e-mail is already linked to another sign-in. Ask an admin to "
+                                         "check People and access.")
         if not row["is_active"]:
             raise HTTPException(403, "your access to this application was turned off by an admin")
         user.user_id = row["user_id"]

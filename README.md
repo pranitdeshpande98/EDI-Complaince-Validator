@@ -33,7 +33,7 @@ Measured on the synthetic dataset; labels come from the generator, never from th
 | Purchase orders traced to SAP customer, ship-to and material | 100% of 27,784 |
 | Cost, other customers or reasoning leaked into customer emails | **0** |
 | Attacks blocked (injection, forged tokens, other customers' data, hostile files) | **134 of 134** (39 got through before 6c) |
-| Automated tests | 296 (unit, agent, database security, adversarial) + 34 browser tests, all in CI |
+| Automated tests | 298 (unit, agent, database security, adversarial) + 34 browser tests, all in CI |
 
 ## How it works
 

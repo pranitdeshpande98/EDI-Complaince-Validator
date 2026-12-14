@@ -119,7 +119,7 @@ class OpenAICompatibleProvider:
     """Any OpenAI-compatible endpoint: Groq, OpenRouter, Together, a local Ollama, OpenAI itself."""
 
     def __init__(self, name: str, base_url: str, api_key_env: str, timeout: float = 120.0,
-                 token_param: str = "max_tokens", send_temperature: bool = True, min_output_tokens: int = 0,
+                 token_param: str = "max_tokens", send_temperature: bool = True, min_output_tokens: int = 0,  # noqa: S107 (an API field name)
                  reasoning_effort: str | None = None):
         from openai import OpenAI
         key = os.environ.get(api_key_env)

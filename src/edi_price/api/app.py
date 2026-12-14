@@ -7,6 +7,7 @@ Nothing is sent, approved or remembered without a person's request and an approv
 """
 from __future__ import annotations
 
+import hmac
 import json
 import os
 import threading
@@ -41,6 +42,7 @@ from edi_price.agents.comms import (
     run_comms,
 )
 from edi_price.api.auth import User, current_claims, user_from_claims
+from edi_price.api.hardening import install as install_hardening
 from edi_price.config.models import load_condition_types, load_partner_configs
 from edi_price.domain.state import EmailDraft
 from edi_price.llm.provider import LLMConfig
@@ -283,6 +285,19 @@ class MemoryIn(BaseModel):
 
 
 # ---- app ------------------------------------------------------------------------------------------------------
+def _caller_key(request: Request) -> str | None:
+    """Who is calling, for the per-person limit on model and send calls. Read without verifying: a forged token
+    only buys its own bucket, and is refused (401) before any model is called."""
+    auth = request.headers.get("authorization", "")
+    if not auth.startswith("Bearer "):
+        return None
+    try:
+        import jwt
+        return "sub:" + str(jwt.decode(auth[7:], options={"verify_signature": False}).get("sub"))
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     s = settings or Settings()
     app = FastAPI(title="EDI price compliance", version="0.5.0")
@@ -292,6 +307,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # route templates only; query strings and bodies are not recorded
         FastAPIInstrumentor.instrument_app(app, excluded_urls="/metrics,/api/health",
                                            exclude_spans=["receive", "send"])
+    install_hardening(app, _caller_key)                  # size and rate limits, headers, plain 500s
+    # added last, so it is outermost: 413 and 429 answers still carry CORS headers the browser can read
     app.add_middleware(CORSMiddleware, allow_origins=os.environ.get("DASHBOARD_ORIGIN", "http://localhost:3000")
                        .split(","), allow_methods=["GET", "POST", "PATCH", "PUT"], allow_headers=["authorization",
                                                                                          "content-type"])
@@ -314,7 +331,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"ok": True, "agent_provider": s.agent_provider}
 
     @app.get("/metrics")
-    def metrics(conn=Depends(get_conn)):
+    def metrics(request: Request, conn=Depends(get_conn)):
+        # aggregate counts and dollars only, but still not for the public: with METRICS_TOKEN set, Prometheus
+        # must send it (bearer_token in prometheus.yml); keep the port off the internet either way
+        want = os.environ.get("METRICS_TOKEN")
+        if want and not hmac.compare_digest(request.headers.get("authorization", ""), f"Bearer {want}"):
+            raise HTTPException(401, "metrics need the METRICS_TOKEN")
         with conn.cursor() as cur:        # aggregate counts only; no customer data leaves this endpoint
             cur.execute("SELECT status, count(*) AS n, coalesce(sum(amount_at_stake),0) AS usd FROM cases.cases "
                         "WHERE status NOT IN ('CLOSED','SUPERSEDED') GROUP BY status")
@@ -745,7 +767,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if where is None:
             raise HTTPException(422, "state must be open, done or all")
         with scoped(conn, "app_api", []) as cur:
-            cur.execute(f"SELECT {FILE_COLS} FROM ops.file_issues f LEFT JOIN iam.users u ON u.user_id = f.decided_by "
+            cur.execute(f"SELECT {FILE_COLS} FROM ops.file_issues f LEFT JOIN iam.users u ON u.user_id = f.decided_by "  # noqa: S608 (where: a fixed clause chosen by key)
                         f"WHERE {where} ORDER BY f.status = 'WAITING_FOR_RESEND', f.created_at LIMIT 500")
             return _json(cur.fetchall())
 
@@ -953,7 +975,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/memory")
     def memory(status: str | None = None, user: User = Depends(get_user), conn=Depends(get_conn)):
         with scoped(conn, "app_api", user.customers) as cur:
-            cur.execute("SELECT m.memory_id, m.customer_id, cu.name AS customer_name, m.memory_type, m.content, "
+            cur.execute("SELECT m.memory_id, m.customer_id, cu.name AS customer_name, m.memory_type, m.content, "  # noqa: S608 (status is a parameter)
                         "m.status, m.valid_from, m.valid_to, m.source_case_id, m.approved_at, u.display_name AS "
                         "approved_by FROM memory.memory_items m JOIN master.customers cu ON cu.customer_id = "
                         "m.customer_id LEFT JOIN iam.users u ON u.user_id = m.approved_by "

@@ -122,7 +122,7 @@ class QuestionTrigger(StrEnum):
 
 
 class Verdict(StrEnum):
-    PASS = "PASS"
+    PASS = "PASS"      # noqa: S105 (a verdict, not a password)
     REVISE = "REVISE"
     ESCALATE = "ESCALATE"
 

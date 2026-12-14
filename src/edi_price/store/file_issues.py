@@ -24,7 +24,7 @@ def sync(conn, router: Router) -> int:
             row = asdict(issue) if isinstance(issue, FileIssue) else dict(issue)
             vals = [row.get(c) for c in COLS]
             vals[COLS.index("candidates")] = json.dumps(row.get("candidates") or [])
-            cur.execute(f"INSERT INTO ops.file_issues ({', '.join(COLS)}) VALUES ({', '.join(['%s'] * len(COLS))}) "
+            cur.execute(f"INSERT INTO ops.file_issues ({', '.join(COLS)}) VALUES ({', '.join(['%s'] * len(COLS))}) "  # noqa: S608 (COLS: fixed names)
                         "ON CONFLICT (issue_id) DO UPDATE SET status = 'OPEN', decision = NULL, decision_customer = "
                         "NULL, detail = EXCLUDED.detail, updated_at = now() WHERE ops.file_issues.status = 'RETRIED' "
                         "RETURNING (xmax = 0) AS inserted", vals)

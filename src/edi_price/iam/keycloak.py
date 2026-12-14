@@ -34,8 +34,8 @@ class Access:
 
 class KeycloakDirectory:
     def __init__(self, issuer: str, client_id: str, secret: str, timeout: float = 5.0):
-        if "/realms/" not in issuer:
-            raise ValueError("OIDC_ISSUER must look like http://host:port/realms/<realm>")
+        if "/realms/" not in issuer or not issuer.startswith(("http://", "https://")):
+            raise ValueError("OIDC_ISSUER must look like http://host:port/realms/<realm>")   # no file: or other schemes
         self.issuer = issuer.rstrip("/")
         self.base, self.realm = self.issuer.split("/realms/", 1)
         self.client_id, self.secret, self.timeout = client_id, secret, timeout
@@ -43,9 +43,9 @@ class KeycloakDirectory:
 
     def _call(self, url: str, data: dict | None = None, token: str | None = None):
         body = urllib.parse.urlencode(data).encode() if data is not None else None
-        req = urllib.request.Request(url, data=body, headers={"authorization": f"Bearer {token}"} if token else {})
+        req = urllib.request.Request(url, data=body, headers={"authorization": f"Bearer {token}"} if token else {})  # noqa: S310
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as r:     # noqa: S310 (configured URL)
+            with urllib.request.urlopen(req, timeout=self.timeout) as r:  # noqa: S310 (http(s) only, checked above)
                 return json.loads(r.read() or b"null")
         except (urllib.error.URLError, TimeoutError, OSError, json.JSONDecodeError) as e:
             raise DirectoryUnavailable(f"Keycloak at {self.base} could not be read: {e}") from e

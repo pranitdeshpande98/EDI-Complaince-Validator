@@ -110,7 +110,8 @@ def people(conn, only_email: str | None = None, directory: KeycloakDirectory | N
 
 def _section(cur, key: str, title: str, sql: str, args: tuple, note, by_money: bool = False) -> Section:
     order = "x.usd DESC NULLS LAST, x.ship NULLS LAST" if by_money else "x.ship NULLS LAST, x.usd DESC NULLS LAST"
-    cur.execute(f"SELECT count(*) OVER () AS total, sum(x.usd) OVER () AS total_usd, x.* FROM ({sql}) x "
+    # sql and order are this module's own constants; every value goes in as a parameter
+    cur.execute(f"SELECT count(*) OVER () AS total, sum(x.usd) OVER () AS total_usd, x.* FROM ({sql}) x "  # noqa: S608
                 f"ORDER BY {order} LIMIT {TOP}", args)
     rows = cur.fetchall()
     s = Section(key, title, total=rows[0]["total"] if rows else 0,
@@ -132,23 +133,23 @@ def collect(conn, p: Person, today: date | None = None) -> list[Section]:
         cur.execute("SELECT DISTINCT action_type FROM iam.role_limits WHERE role_code = ANY(%s)", (sorted(p.roles),))
         can = {r["action_type"] for r in cur.fetchall()}
         out = [_section(cur, "questions", "Questions waiting for your answer",
-                        f"SELECT {CASE_COLS}, q.question_text FROM hitl.questions q JOIN cases.cases c ON "
+                        f"SELECT {CASE_COLS}, q.question_text FROM hitl.questions q JOIN cases.cases c ON "  # noqa: S608
                         f"c.case_id = q.case_id JOIN master.customers cu ON cu.customer_id = c.customer_id "
                         f"WHERE q.status = 'OPEN' AND q.required_role = ANY(%s)", (sorted(p.roles),),
                         lambda r: r["question_text"])]
         if "PRICE_CONCLUSION" in can:
             out.append(_section(cur, "conclusions", "Conclusions to approve",
-                                f"SELECT {CASE_COLS} FROM {CASE_JOIN} WHERE c.status = 'READY_FOR_REVIEW'", (),
+                                f"SELECT {CASE_COLS} FROM {CASE_JOIN} WHERE c.status = 'READY_FOR_REVIEW'", (),  # noqa: S608
                                 lambda r: "The analysis is ready for your review"))
         if "SEND_EMAIL" in can:
             out.append(_section(cur, "drafts", "Customer e-mails ready to send",
-                                f"SELECT DISTINCT ON (c.case_id) {CASE_COLS}, d.subject FROM outbound.email_drafts d "
+                                f"SELECT DISTINCT ON (c.case_id) {CASE_COLS}, d.subject FROM outbound.email_drafts d "  # noqa: S608
                                 f"JOIN {CASE_JOIN} ON c.case_id = d.case_id WHERE d.status IN ('DRAFT','PASSED_JUDGE') "
                                 f"AND c.status NOT IN ('SENT','CLOSED','SUPERSEDED')", (),
                                 lambda r: f"Draft: {r['subject']}"))
         if "CLEAR_INVOICE" in can:
             out.append(_section(cur, "billing", "Before the next billing run",
-                                f"SELECT {CASE_COLS} FROM {CASE_JOIN} WHERE c.case_type = 'BILLING_CHECK' "
+                                f"SELECT {CASE_COLS} FROM {CASE_JOIN} WHERE c.case_type = 'BILLING_CHECK' "  # noqa: S608
                                 f"AND c.status NOT IN ('CLOSED','SUPERSEDED')", (),
                                 lambda r: "SAP would invoice above the customer's price", by_money=True))
         if p.roles & {"EDI_IT", "ADMIN"}:

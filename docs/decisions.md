@@ -4,6 +4,7 @@ Newest first. Each entry: decision, reason.
 
 | Date | Decision | Reason |
 | --- | --- | --- |
+| 2026-12-13 | Security pass (6c): in-process body limit (64 KB), rate limits (600/min per address, 20/min per person for model and send calls), security headers and plain 500s in the API; CSP in the dashboard; ruff security rules on; every grant kept in a reviewed snapshot; RLS required on every customer table unless listed with a reason | One API instance today; on AWS the gateway takes over the limits and these stay as a second layer |
 | 2026-12-13 | Adversarial set (6c): every defence attacked on purpose, including with the layer in front of it bypassed; pattern filters are treated as the first layer only | Filters can always be outwritten; what must hold is that an agent cannot act, tools are bound to the case's customer, numbers are checked and a person approves |
 | 2026-12-13 | Browser tests (6c) run against the real stack (Keycloak, API with the free baseline agent, Postgres, dashboard), not a mocked API; each test makes and removes its own data and checks every save after a reload | "Click save and it is saved" can only be shown end to end; own data makes the suite rerunnable without a reset |
 | 2026-12-13 | A line allowance sent only as a total becomes total ÷ line quantity (4 decimals); a percent-only allowance still goes to a person; order-level totals still escalate the PO | Our customers send line totals but never percent allowances; splitting an order-level total across lines is not agreed |

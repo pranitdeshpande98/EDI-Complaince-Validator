@@ -343,7 +343,7 @@ On top of roles: each user sees only their customers (row-level security), role 
 | Data | Row-level security by customer; mandatory customer filter in vector search (a query without it fails); secrets in .env locally and a secrets manager later; TLS; no real data |
 | Audit | Append-only, hash-chained audit log of every agent step, tool call, question, answer, approval and email; OpenTelemetry traces |
 
-**Security tests in CI:** cross-customer retrieval, prompt injection in a document, Comms role reading cost columns, actions with missing, expired or reused tokens, and vector search without a customer filter. All must pass.
+**Security tests in CI:** 134 deliberate attacks, all blocked (39 got through before the Phase 6c fixes): planted instructions in documents and a model that obeys them, hostile reviewer notes and edited emails, the chat claiming to have acted, hostile EDI files, forged and tampered sign-in tokens, probes at other customers' records and roles reaching beyond their job. Database tests require row-level security on every customer table, keep a reviewed snapshot of every grant and check that a tampered audit row is found. See [adversarial-tests.md](adversarial-tests.md) and [threat-model.md](threat-model.md).
 
 ## Reliability and operations
 
@@ -399,7 +399,7 @@ CI fails the build when any agent metric or security test misses its threshold; 
 
 **Avoiding circular evals.** The data generator is a separate module the agents never import. Labels come from the scenario ("customer used the old price"), not from re-running the calculator. The held-out set includes cases written by hand.
 
-**Test layers.** Unit tests for the parser, calculator, UOM converter and hypothesis tester; integration tests for each workflow; end-to-end tests from a file dropped in inbox/ to a case in the dashboard; security tests; the eval suite.
+**Test layers.** 296 automated tests (unit tests for the parser, calculator, UOM converter and hypothesis tester; workflow and agent tests; database security; the adversarial set) and 34 browser tests that click every button and form against the full stack and reload to check each save. CI runs all of them, plus dependency and secret scans, on every pull request; the eval suite runs on demand.
 
 ## Synthetic data
 
@@ -446,7 +446,7 @@ Everything runs locally with one docker compose up; each local component has a n
 
 ## Build phases
 
-The full scope is built in seven phases over about 16 weeks part-time; each phase ends with a gate that CI can check.
+The full scope is built in seven phases over about 16 weeks part-time; each phase ends with a gate that CI can check. All seven phases are built and merged as of December 13, 2026; deployment to AWS is the next phase.
 
 | Phase | Weeks | Deliverables | Gate |
 | --- | --- | --- | --- |
@@ -475,8 +475,10 @@ The main risk is synthetic data that is cleaner than reality, which would inflat
 
 **Open items**
 
-- [ ] Prompts: first version per agent, stored as versioned files
-- [ ] Repository structure and docker compose setup
+- [x] Prompts: first version per agent, stored as versioned files
+- [x] Repository structure and docker compose setup
+- [x] Validate schema.sql against a running Postgres and convert to Alembic migrations
+- [x] Choose the hosted LLM and embedding model (sets the vector dimension)
 - [ ] Confirm with Sales whether A260 (advertising) is ever bill-back
-- [ ] Validate schema.sql against a running Postgres and convert to Alembic migrations
-- [ ] Choose the hosted LLM and embedding model (sets the vector dimension)
+- [ ] Deploy to AWS: TLS, secrets in Secrets Manager, rate limits at the gateway, database in private subnets, S3 archive with object lock
+- [ ] Run the adversarial model attacks against a hosted model once (they use a scripted model today; a hosted run costs money)

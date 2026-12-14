@@ -36,3 +36,4 @@ data/.cache/
 .vscode/
 e2e/shots/
 e2e/ui/artifacts/
+e2e/demo/

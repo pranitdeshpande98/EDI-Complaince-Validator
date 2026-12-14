@@ -83,6 +83,7 @@ jobs:
       KEYCLOAK_ADMIN_PASSWORD: ci-admin
       KC_DEMO_PASSWORD: ci-demo-password
       KC_DIRECTORY_CLIENT_SECRET: ci-directory-secret-not-used-anywhere-else
+      GRAFANA_ADMIN_PASSWORD: ci-grafana-not-started   # compose checks every service's variables
       DATABASE_URL: postgresql+psycopg://edi:ci-postgres@localhost:5432/edi
       DATA_DIR: ./data
       OIDC_ISSUER: http://localhost:8080/realms/edi-price

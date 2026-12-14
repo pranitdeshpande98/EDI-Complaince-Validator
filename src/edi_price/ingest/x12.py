@@ -276,11 +276,19 @@ def _parse_transaction(isa: list[str], gs: list[str], segs: list[list[str]], cfg
                 # a charge on the line (adds to the price); the waterfall only knows allowances: a person decides
                 warnings.append(f"CHARGE_SENT:{line_no}:{code}")
                 continue
-            if _ref(s, am.rate) is None:
-                # only a total (SAC-05) or a percent (SAC-07) was sent, e.g. Costco "DFI% - 1.00": code does not
-                # turn a total or percent into a per-unit rate on its own
-                warnings.append(f"ALLOWANCE_NOT_PER_UNIT:{line_no}:{code}")
-                continue
+            raw_rate, uom_sent = _ref(s, am.rate), _ref(s, am.uom)
+            if raw_rate is None:
+                total = _ref(s, am.total) if am.total else None
+                qty = lines[-1].qty
+                if total is None or qty <= 0:
+                    # a percent only (SAC-07) or nothing usable: these customers do not use percent allowances,
+                    # so a person decides
+                    warnings.append(f"ALLOWANCE_NOT_PER_UNIT:{line_no}:{code}")
+                    continue
+                # a line total (decided 2026-12-13): amount per ordered unit = total / quantity, in the line's UOM
+                amount = _dec(total, "allowance total").scaleb(-am.total_decimals)
+                raw_rate, uom_sent = str((amount / qty).quantize(Decimal("0.0001"))), lines[-1].uom_raw
+                warnings.append(f"ALLOWANCE_FROM_TOTAL:{line_no}:{code}:{amount}/{qty}")
             handling = _ref(s, am.handling) if am.handling else None
             cond = am.code_map.get(code)
             if cond is None:
@@ -289,8 +297,8 @@ def _parse_transaction(isa: list[str], gs: list[str], segs: list[list[str]], cfg
                 partner_code=code, condition_code=cond,
                 # partners send allowances as negative (G72*97*02***-4.8) or positive (SAC*A ... 4.80); every
                 # mapped code is an allowance, so store the amount taken off the price
-                rate=abs(_dec(_ref(s, am.rate), "allowance rate")),
-                uom=_ref(s, am.uom), handling=handling,
+                rate=abs(_dec(raw_rate, "allowance rate")),
+                uom=uom_sent, handling=handling,
                 off_invoice=handling is None or handling in am.off_invoice_handling))
     if not lines:
         raise X12Error("NO_LINES", "transaction has no line items")

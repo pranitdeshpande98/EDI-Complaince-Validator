@@ -365,7 +365,8 @@ repeated ship-to parties escalated, and any unexpected parse error quarantines t
 A second batch added 14 samples from ten more customers (Albertsons, Target, Fred Meyer, Costco, Walmart.com,
 ShopRite, Aldi, Newegg, D&H, Kohl's). Fixes: item pairs found by qualifier whatever their order, UPC/case-code/EAN
 item types, information-only and charge SAC lines told apart from allowances, and an allowance sent only as a
-total or percent now sends that one line to a person instead of quarantining the whole file.
+line total is now divided by the quantity, while a percent sends that one line to a person instead of quarantining
+the whole file.
 Details: [`docs/real-edi-samples.md`](docs/real-edi-samples.md).
 
 ### Phase 2 (agents)

@@ -233,22 +233,33 @@ def test_crlf_terminators_trailing_spaces_and_information_only_sac(tmp_path):
     assert not po.warnings
 
 
-def test_charge_and_allowance_without_unit_rate_go_to_a_person(tmp_path):
-    """Costco-style SAC with only a total and a percent in the description, and a charge (SAC*C) on a line:
-    the PO is kept, and that line is marked for a person instead of a guessed net price."""
+def test_line_total_becomes_a_rate_and_charges_or_percents_go_to_a_person(tmp_path):
+    """Costco-style SAC with only a line total (SAC-05, two implied decimals): code divides it by the quantity
+    (decided 2026-12-13). A percent-only SAC and a charge (SAC*C) send their line to a person; an order-level
+    total still escalates the PO."""
     from edi_price.ingest.x12 import line_review, parse_interchange
-    sac = {**SAC, "indicator": "SAC.01", "code_map": {"C310": "C310", "ZZZZ": "C310"}}
+    sac = {**SAC, "indicator": "SAC.01", "total": "SAC.05", "code_map": {"C310": "C310", "ZZZZ": "C310"}}
     cfgs = _cfg(tmp_path, "850", "TOTALS", PO1, sac, BEG, FOB)
-    text = _doc("TOTALS", _tx("SAC*A*ZZZZ***50000*******02***LOT DISC - 5%",
-                              "PO1*1*250*EA*14.00**VN*111", "SAC*A*ZZZZ***3500*******02***DISC% - 1.00",
+    text = _doc("TOTALS", _tx("SAC*A*ZZZZ***50000*******02***LOT DISC",
+                              "PO1*1*250*EA*14.00**VN*111", "SAC*A*ZZZZ***3500*******02***DISC 1.00",
                               "PO1*2*10*CA*20.00**VN*222", "SAC*C*D240***500***0.50****02",
-                              "PO1*3*4*CA*9.00**VN*333", "SAC*A*C310***400***1.00****02"))
+                              "PO1*3*4*CA*9.00**VN*333", "SAC*A*C310***400***1.00****02",
+                              "PO1*4*3*CA*9.00**VN*444", "SAC*A*ZZZZ****3*1"))
     [po] = parse_interchange(text, cfgs)
     assert "HEADER_ALLOWANCE:ZZZZ" in po.warnings
-    assert line_review(po.warnings, 1) == ["ALLOWANCE_NOT_PER_UNIT:1:ZZZZ"]
-    assert line_review(po.warnings, 2) == ["CHARGE_SENT:2:D240"]
+    a = po.lines[0].allowances[0]
+    assert (str(a.rate), a.uom, a.condition_code, a.off_invoice) == ("0.1400", "EA", "C310", True)   # 35.00 / 250
+    assert "ALLOWANCE_FROM_TOTAL:1:ZZZZ:35.00/250" in po.warnings and line_review(po.warnings, 1) == []
+    assert line_review(po.warnings, 2) == ["CHARGE_SENT:2:D240"] and po.lines[1].allowances == []
     assert line_review(po.warnings, 3) == [] and str(po.lines[2].allowances[0].rate) == "1.00"
-    assert po.lines[0].allowances == [] and po.lines[1].allowances == []
+    assert line_review(po.warnings, 4) == ["ALLOWANCE_NOT_PER_UNIT:4:ZZZZ"]            # percent only (SAC-07)
+
+
+def test_total_is_not_used_unless_the_partner_config_says_so(tmp_path):
+    from edi_price.ingest.x12 import line_review
+    cfgs = _cfg(tmp_path, "850", "NOTOTAL", PO1, {**SAC, "code_map": {"ZZZZ": "C310"}}, BEG, FOB)
+    po = parse_x12(_doc("NOTOTAL", _tx("PO1*1*250*EA*14.00**VN*111", "SAC*A*ZZZZ***3500")), cfgs)
+    assert line_review(po.warnings, 1) == ["ALLOWANCE_NOT_PER_UNIT:1:ZZZZ"]
 
 
 def test_bang_terminator_pallets_and_no_price(tmp_path):

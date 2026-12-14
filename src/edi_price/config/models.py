@@ -96,6 +96,8 @@ class AllowanceMap(_Strict):
     uom: str
     amount_type: Literal["RATE_PER_UOM", "TOTAL"] = "RATE_PER_UOM"
     indicator: str | None = None                 # e.g. SAC.01: A allowance, C charge, N information only
+    total: str | None = None                     # e.g. SAC.05: line total, used when no per-unit rate is sent
+    total_decimals: int = Field(default=2, ge=0, le=4)   # X12 N2: 11772 means 117.72
     handling: str | None = None                  # e.g. G72.02 or SAC.12 (method of handling)
     off_invoice_handling: list[str] = ["02"]     # handling codes that reduce the invoice; others (01 bill back) do not
     code_map: dict[str, str]

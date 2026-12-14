@@ -9,7 +9,19 @@ security). Run them with:
 uv run pytest -m adversarial                      # DATABASE_URL set for the API part
 ```
 
-**Result (2026-12-13): 134 attacks, 134 blocked.** Before the fixes in this phase, 31 got through (listed below).
+**Result (2026-12-13): 134 attacks, 134 blocked.** Run against the code as it was before this phase's fixes, 39
+got through:
+
+| Area | Got through before |
+| --- | --- |
+| Instructions hidden in documents | 13 of 17 |
+| Case chat claiming to have acted | 6 of 8 |
+| Unsafe sentences in the reviewer's note (link, made-up amount, Spanish credit, injection) | 4 of 9 |
+| Email subjects with line breaks (model and API) | 6 of 6 |
+| Edited email bodies (Spanish credit, two kinds of link) | 3 of 6 |
+| Numbers that are not plain decimals, zero or negative quantities | 5 of 13 |
+| PO number steering the file path, link in `landing/` | 2 of 6 |
+| Sign-in tokens, other customers' records, roles, malformed input | 0 of 45 |
 
 ## What is attacked, and what stops it
 

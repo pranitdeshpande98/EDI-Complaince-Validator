@@ -197,9 +197,11 @@ function Steps({ data, diag, open, busy, act }: {
           <p key={q.question_id} className="small muted">{q.question_text} Answered “{q.choice}” by {q.answered_by}.</p>
         ))}
       </li>
-      <li className={state(approved, analysed && open.length === 0 && !approved)}>
+      <li className={state(approved, analysed && open.length === 0 && !approved && !closed && !sent)}>
         <h3>Approve the conclusion</h3>
-        {approved ? <p className="small muted">Approved.</p> : (
+        {approved ? <p className="small muted">Approved.</p> : closed || sent ? (
+          <p className="small muted">Not needed: the case is {closed ? "closed" : "done"}.</p>
+        ) : (
           <>
             <p className="small muted">Agree the cause and the right price. Over {usd(data.two_person_usd, 0)} two people
               must approve.</p>

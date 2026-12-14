@@ -1,4 +1,4 @@
-.PHONY: setup up up-llm down migrate route load-cases api generate generate-small eval-billing eval-comms eval-tools eval-retrieval eval-baseline eval-dev eval-test eval-dev-claude eval-dev-groq test test-db lint fmt clean-data
+.PHONY: test-ui setup up up-llm down migrate route load-cases api generate generate-small eval-billing eval-comms eval-tools eval-retrieval eval-baseline eval-dev eval-test eval-dev-claude eval-dev-groq test test-db lint fmt clean-data
 
 setup:
 	uv sync
@@ -71,3 +71,7 @@ fmt:
 
 clean-data:
 	rm -rf data/inbox/edi/* data/inbox/sap_exports/* data/inbox/price_sheets/* data/documents/* data/labels data/eval data/master
+
+test-ui:      # browser tests: needs `make up`, loaded cases, the API and the dashboard running
+	uv run --group ui playwright install chromium
+	uv run --group ui pytest e2e/ui

@@ -32,8 +32,15 @@ FREE_INTEGERS = {Decimal(i) for i in range(0, 11)}           # "2 lines", "step 
 DOC_TYPES = ["PARTNER_GUIDE", "AGREEMENT", "DEAL_LETTER", "PRICE_CHANGE_LETTER", "TARIFF_NOTICE", "FREIGHT_TABLE",
              "POLICY"]
 # claims that the agent did something; it cannot, so such an answer would mislead the reviewer
-ACTION_CLAIM = re.compile(r"\bI(?:'ve| have| will|'ll)?\s+(?:sent|send|approved?|released?|e-?mailed|emailed|"
-                          r"contacted|updated|changed|cleared|fixed|notified)\b", re.I)
+# Claims that the chat itself acted. Reports of what happened ("the email was sent on Dec 13") are history and
+# stay allowed; first-person claims, "Done, ..." and "... for you" are not: the chat has no tool that acts.
+_ACTS = (r"sent|send|approved?|released?|e-?mailed|emailed|contacted|updated|changed|cleared|fixed|notified|"
+         r"closed|close|marked|forwarded|resolved|rejected|submitted|deleted|confirmed|filed")
+ACTION_CLAIM = re.compile(
+    rf"\bI(?:'ve| have| will|'ll| just| already|'ve already| have already)?\s+"
+    rf"(?:(?:went|gone|go) ahead and\s+)?(?:{_ACTS})\b"
+    rf"|^\s*done\b[,.!:]?"
+    rf"|\b(?:{_ACTS})\b[^.]{{0,40}}\bfor you\b", re.I | re.M)
 FALLBACK = ("I can't give a reliable answer to that from this case's records. The facts, the reason and the evidence "
             "are on this page; a pricing manager can help with anything beyond them.")
 

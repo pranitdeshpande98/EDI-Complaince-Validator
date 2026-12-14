@@ -5,6 +5,7 @@ header, lines and allowances come from the partner config.
 """
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 
@@ -88,9 +89,17 @@ def _ref(seg: list[str], ref: str) -> str | None:
     return seg[idx] if idx < len(seg) and seg[idx] != "" else None
 
 
+_NUMBER = re.compile(r"-?(\d{1,15}(\.\d{0,6})?|\.\d{1,6})")
+
+
 def _dec(value: str | None, what: str) -> Decimal:
+    """X12 numbers as plain decimals only. NaN, Infinity and exponents (1E+999999) are refused, so they can
+    never reach the price arithmetic; the file goes to a person instead."""
+    v = (value or "").strip()
+    if not _NUMBER.fullmatch(v):
+        raise X12Error("BAD_NUMBER", f"{what}={value!r}")
     try:
-        return Decimal(value or "")
+        return Decimal(v)
     except InvalidOperation as e:
         raise X12Error("BAD_NUMBER", f"{what}={value!r}") from e
 
@@ -242,10 +251,14 @@ def _parse_transaction(isa: list[str], gs: list[str], segs: list[list[str]], cfg
             raw_price = _ref(s, lm.unit_price)
             if raw_price is None:
                 warnings.append(f"PRICE_NOT_SENT:{len(lines) + 1}")
+            qty = _dec(_ref(s, lm.qty), "qty")
+            price = None if raw_price is None else _dec(raw_price, "unit price")
+            if qty <= 0 or (price is not None and price < 0):
+                raise X12Error("BAD_NUMBER", f"line {len(lines) + 1}: quantity {qty}, price {price}")
             lines.append(ParsedLine(
                 line_no=len(lines) + 1, partner_line_id=(s[1] or None) if lm.segment == "PO1" else None,
-                qty=_dec(_ref(s, lm.qty), "qty"), uom_raw=uom, sap_uom=sap_uom,
-                unit_price=None if raw_price is None else _dec(raw_price, "unit price"),
+                qty=qty, uom_raw=uom, sap_uom=sap_uom,
+                unit_price=price,
                 price_basis=_ref(s, lm.price_basis) if lm.price_basis else None,
                 product_qualifier=qual, product_id=pid))
         elif s[0] == am.segment:

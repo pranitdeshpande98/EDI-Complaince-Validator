@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import shutil
 import time
 from dataclasses import asdict, dataclass, field, fields
@@ -50,6 +51,7 @@ REASONS = {
     "UNKNOWN_CUSTOMER": "The bill-to DUNS is not in EDPAR, so the SAP customer is unknown.",
     "CUSTOMER_NOT_OF_PARTNER": "The bill-to DUNS belongs to a customer this trading partner does not order for.",
     "WRONG_CUSTOMER_FOLDER": "The file was found in another customer's folder than the one its DUNS points to.",
+    "NOT_A_FILE": "This is a link, folder or special file, not an EDI file. It was not opened or followed.",
 }
 ASSIGNABLE = {"UNKNOWN_CUSTOMER", "CUSTOMER_NOT_OF_PARTNER", "WRONG_CUSTOMER_FOLDER"}
 OPTIONS = {
@@ -134,6 +136,12 @@ def split_interchange(text: str) -> list[str]:
     return out
 
 
+
+def _safe(part: str) -> str:
+    """A file-name piece from untrusted EDI content: letters, digits, dot, dash and underscore only."""
+    cleaned = re.sub(r"[^A-Za-z0-9_-]", "_", part or "")[:40].strip("._")
+    return cleaned or "x"
+
 class Router:
     def __init__(self, lay: Layout, partners: dict[str, PartnerConfig], md: MasterData):
         self.lay = lay.ensure()
@@ -165,13 +173,38 @@ class Router:
     def route_landing(self) -> RouteResult:
         res = RouteResult()
         seen = self._ledger()
-        for f in sorted(p for p in self.lay.landing.iterdir() if p.is_file() and p.name != ".gitkeep"):
+        for f in sorted(p for p in self.lay.landing.iterdir() if p.name != ".gitkeep"):
+            if f.is_symlink() or not f.is_file():
+                self._not_a_file(f, res)          # a link could point at .env or another customer's files
+                continue
             self._route_file(f, seen, res)
         return res
 
+    def _not_a_file(self, f: Path, res: RouteResult) -> None:
+        """Move a link, folder or device out of landing without opening it, and ask a person."""
+        kind = "link" if f.is_symlink() else "folder" if f.is_dir() else "special file"
+        iid = f"{_sha(f.name.encode())[:12]}-notfile"
+        dest = self.lay.quarantine / "not_files" / f"{iid}_{f.name}"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        f.rename(dest)                            # renames the link itself, never its target
+        issue = FileIssue.make(issue_id=iid, file_name=f.name, quarantined_file="", sha256="",
+                               received_at=_now().isoformat(timespec="seconds"), reason_code="NOT_A_FILE",
+                               detail=f"{f.name} is a {kind}. Nothing in it was read.", options=["REJECT"])
+        self._write_issue(issue)
+        res.issues.append(issue)
+        self._log(sha256="", file=f.name, status="QUARANTINED", issues=[iid])
+
     def _route_file(self, f: Path, seen: dict[str, str], res: RouteResult) -> None:
-        data = f.read_bytes()
-        sha = _sha(data)
+        size = f.stat().st_size
+        if size > MAX_BYTES:                       # never read a huge file into memory: hash it in pieces
+            h = hashlib.sha256()
+            with f.open("rb") as fh:
+                for block in iter(lambda: fh.read(1 << 20), b""):
+                    h.update(block)
+            sha, data = h.hexdigest(), b""
+        else:
+            data = f.read_bytes()
+            sha = _sha(data)
         received = datetime.fromtimestamp(f.stat().st_mtime, UTC)
         if sha in seen:
             dup = self.lay.archive / "duplicates" / f"{sha[:12]}_{f.name}"
@@ -188,10 +221,10 @@ class Router:
         base = dict(file_name=f.name, sha256=sha, received_at=received.isoformat(timespec="seconds"))
         whole = None
         text = ""
-        if not data.strip():
+        if size <= MAX_BYTES and not data.strip():
             whole = ("EMPTY_FILE", "")
-        elif len(data) > MAX_BYTES:
-            whole = ("FILE_TOO_LARGE", f"The file has {len(data):,} bytes.")
+        elif size > MAX_BYTES:
+            whole = ("FILE_TOO_LARGE", f"The file has {size:,} bytes.")
         else:
             text = data.decode("ascii", errors="replace")
             try:
@@ -204,10 +237,16 @@ class Router:
                 except X12Error as e:
                     whole = ("UNKNOWN_SENDER", f"Sender {e.detail} is not in any trading partner setup.")
         if whole is not None:
-            issue = self._quarantine_bytes(data, f.name, FileIssue.make(
-                issue_id=f"{sha[:12]}-file", quarantined_file="", reason_code=whole[0], detail=whole[1], **base))
+            issue = FileIssue.make(issue_id=f"{sha[:12]}-file", quarantined_file="", reason_code=whole[0],
+                                   detail=whole[1], **base)
+            if size > MAX_BYTES:                  # move the original as it is, never through memory
+                issue.quarantined_file = f"{issue.issue_id}_{Path(f.name).stem}.x12"
+                shutil.move(f, self.lay.quarantine / issue.quarantined_file)
+                self._write_issue(issue)
+            else:
+                issue = self._quarantine_bytes(data, f.name, issue)
+                f.unlink()
             res.issues.append(issue)
-            f.unlink()
             seen[sha] = "QUARANTINED"
             self._log(sha256=sha, file=f.name, status="QUARANTINED", issues=[issue.issue_id])
             return
@@ -236,7 +275,9 @@ class Router:
                     issue_id=iid, quarantined_file="", reason_code=code, detail=detail,
                     candidates=[{"customer_id": s.customer_id, "name": s.name} for s in partner.sold_to], **pbase)))
                 continue
-            name = f"{partner.partner_id}_{po.po_number}_{po.isa_control}_{n}.x12"
+            # the PO number and control number come from the file: keep only safe characters in the name
+            # (a PO number such as ../../x must not move the file out of the customer's folder)
+            name = f"{partner.partner_id}_{_safe(po.po_number)}_{_safe(po.isa_control)}_{n}.x12"
             dest = self.lay.customer_edi(rpo.customer_id) / f"{received:%Y}" / f"{received:%m}" / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             k = 1

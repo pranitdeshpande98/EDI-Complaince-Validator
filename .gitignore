@@ -35,3 +35,4 @@ data/.cache/
 .idea/
 .vscode/
 e2e/shots/
+e2e/ui/artifacts/

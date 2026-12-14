@@ -122,7 +122,7 @@ class QuestionTrigger(StrEnum):
 
 
 class Verdict(StrEnum):
-    PASS = "PASS"
+    PASS = "PASS"      # noqa: S105 (a verdict, not a password)
     REVISE = "REVISE"
     ESCALATE = "ESCALATE"
 
@@ -263,6 +263,14 @@ class EmailDraft(Strict):
     referenced_po: str
     amounts_mentioned: dict[str, Decimal]     # verified against v_comms_case
     flag_855_price_change: bool = False
+
+    @field_validator("subject")
+    @classmethod
+    def _one_line(cls, v: str) -> str:
+        # a line break in a subject is how extra headers (Bcc:, To:) are smuggled into an email
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in v):
+            raise ValueError("the subject must be one line of text")
+        return v
 
 
 class SheetFindingType(StrEnum):

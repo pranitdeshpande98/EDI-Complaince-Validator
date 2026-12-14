@@ -26,7 +26,72 @@ or deal that proves the correct price, and asks a reviewer what to do.
 | 6a · Files | Landing-folder router, per-customer folders, archive and quarantine, "Files to decide" for EDI/IT | ✅ |
 | 6b · Access | Sales reps see all customers, live roles from Keycloak, People and access, monthly access review | ✅ |
 | UI polish | Responsive layout (desktop, tablet, phone), paged and sortable lists, loading placeholders, confirmations | ✅ |
-| 6c–6d | Adversarial set and security pass, release | planned |
+| 6c · UI tests | 34 browser tests: every button and form, each save checked after a reload, roles, phone layout | ✅ |
+| 6c · Security | 134 attacks (0 get through, 39 did before), API limits and headers, dashboard CSP, RLS coverage and grants snapshot, CI with scans, threat model | ✅ |
+| 6d | Release | planned |
+
+### Phase 6c, part 2 (attacks and the security pass)
+
+- **Adversarial set:** 134 attacks on every defence ([`docs/adversarial-tests.md`](docs/adversarial-tests.md)).
+  Run against the code before this phase, 39 got through; now none do. They covered:
+  - planted instructions in documents, and a model that obeys them;
+  - hostile reviewer notes and edited emails, and the chat claiming it acted;
+  - hostile EDI files;
+  - forged tokens, probes at other customers' records, and roles reaching beyond their job.
+- **What the attacks found and fixed:**
+  - an injection filter that missed 10 of 12 variants;
+  - a PO number that could steer where a file was written;
+  - a symlink in `landing/` that was followed and copied;
+  - `NaN` and `Infinity` accepted as prices;
+  - email subjects with line breaks;
+  - Spanish credit promises and links in emails;
+  - the chat claiming to have approved or sent things.
+- **API:**
+  - 64 KB body limit;
+  - rate limits (600 a minute per address, 20 model or send calls a minute per person);
+  - security headers;
+  - 500s that show an error id, never internals;
+  - optional `METRICS_TOKEN`.
+- **Dashboard:** Content-Security-Policy (only the API and Keycloak can be reached), and PostCSS patched (npm
+  audit clean).
+- **Database (migration 0008):**
+  - row-level security on three more customer tables;
+  - no role can write the audit log except the hash-chain function.
+- **Database tests:** RLS on every customer table, a reviewed snapshot of every grant, role attributes,
+  `SECURITY DEFINER` search paths, and a tampered audit row being found.
+- **CI:** lint with security rules, migration round-trip, tests, dashboard build and `npm audit`, `pip-audit`,
+  gitleaks over the git history, and the browser suite against a full stack.
+- **Threat model:** assets, actors, trust boundaries, and each threat with its mitigation and test, in
+  [`docs/threat-model.md`](docs/threat-model.md).
+
+### Phase 6c, part 1 (browser tests)
+
+`e2e/ui/` holds 34 browser tests (Playwright, pytest) that run against the real stack: Keycloak sign-in,
+the API with the free `baseline` agent, Postgres and the dashboard. They cover every button and form:
+
+- **Sign-in:** sign-in, wrong password, sign-out, a broken callback.
+- **Menu and pages by role:** what each role sees, and pages for other roles.
+- **Case list:** search, filters, sorting, paging.
+- **Case steps:** analyse, answer a question, approve, decide, draft, edit, cancel, send.
+- **Approval limits:** the sales rep's $5,000 limit and the two-person rule above $10,000.
+- **Before billing:** "Invoice as is".
+- **Files to decide:** all four decisions, on a real quarantined file.
+- **Memory:** suggest, approve, retire.
+- **People and access:** add a person, change customers, turn access off and on, the access review.
+- **Layout and errors:** phone layout, keyboard skip link, labelled controls, API failures.
+
+After every save the test reloads the page and checks the change was stored, not only shown.
+
+Each test makes its own data (a fresh case, a file dropped into `landing/` and quarantined by the router, a new
+person) and cleans up, so the suite runs in any order and can be rerun without a reset (about one minute).
+A failing test leaves a screenshot and a Playwright trace in `e2e/ui/artifacts/`.
+
+The tests found one real bug, now fixed: a case closed with "No action" still offered **Approve conclusion**.
+
+```powershell
+uv run --group ui playwright install chromium        # once
+uv run --group ui pytest e2e/ui                      # reads KC_DEMO_PASSWORD, DATABASE_URL, DATA_DIR from .env
+```
 
 ### Phase 6b (who sees what, and how fast changes take effect)
 
@@ -417,6 +482,7 @@ uv run edi-price-eval-sheets --data data --provider openai        # price-sheet 
 uv run edi-price-eval-handwritten --data data --provider openai   # hand-written held-out cases
 make test                     # unit + generator + Phase 1 gate tests
 DATABASE_URL=... make test-db # RLS / role / audit tests against Postgres
+make test-ui                  # browser tests (needs the API and dashboard running)
 ```
 
 **Windows (PowerShell, no `make`):** the CLI reads `.env` itself.

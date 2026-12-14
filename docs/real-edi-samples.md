@@ -65,7 +65,7 @@ D&H and Kohl's. Kroger's 850 PDF guides were read for notes only. As before, the
 | Target | Config refused `UP` as the item type | Parsed; `N1*BY` with code 92 is the only party, so the config uses `BY` for bill-to and ship-to |
 | Fred Meyer (SDQ) | Config refused `UP` | Parsed; store quantities in `SDQ` are not split (priced at the DC in `N1*ST`) |
 | Fred Meyer (prepack) | — | Parsed; UOM `ST` (set) escalates as `UNKNOWN_UOM` until SAP has the set |
-| Costco | **Whole file quarantined** (`BAD_NUMBER`: allowance with no per-unit rate) | PO kept; the line goes to a person (`ALLOWANCE_NOT_PER_UNIT`), the header SAC escalates as before |
+| Costco | **Whole file quarantined** (`BAD_NUMBER`: allowance with no per-unit rate) | PO kept; the line total ($117.72 on 250 EA) becomes $0.4709 per EA; the order-level SAC still escalates the PO |
 | Walmart.com drop ship | Information-only `SAC*N` lines read as allowances | `SAC*N` skipped; CR/LF-only terminators and trailing spaces parse |
 | Kohl's | Config refused `UP`; `SAC*N` at header escalated | Parsed; percent SAC at header escalates; no `N1` at all, so the party escalates |
 | Aldi (2 files) | OK | OK: `!` terminator, two POs in one file, pallets (`PL`), no prices (`PRICE_NOT_SENT`) |
@@ -79,16 +79,13 @@ D&H and Kohl's. Kroger's 850 PDF guides were read for notes only. As before, the
 | Product pairs in varying order on PO1 (`VP/UP/MG`, then `VP/MG/UP`) | Newegg, Albertsons, Walmart | Parser looks for the configured qualifier among all pairs; falls back to the configured position |
 | More item qualifiers: `UP` (UPC-12), `UA` (case code), `EN` (EAN-13) | most | Allowed in partner configs; UPC/EAN resolve through the GTIN index (zero-padded to 14) |
 | `SAC-01` = `N` (information only) or `C` (charge) | Walmart, Kohl's | New config field `allowances.indicator` (e.g. `SAC.01`): `N` is skipped, `C` sends the line to a person (`CHARGE_SENT`) |
-| Allowance as a total (SAC-05) or percent (SAC-07) with no per-unit rate | Costco, Kohl's | Line goes to a person (`ALLOWANCE_NOT_PER_UNIT`); the rest of the PO is still checked. Before, the whole file was quarantined |
+| Allowance as a line total (SAC-05) with no per-unit rate | Costco | Decided 2026-12-13: total ÷ line quantity, in the line's UOM, rounded to 4 decimals (config `allowances.total`, two implied decimals); noted as `ALLOWANCE_FROM_TOTAL` |
+| Allowance as a percent only (SAC-07) | Kohl's | Not used by our customers, so the line goes to a person (`ALLOWANCE_NOT_PER_UNIT`); the rest of the PO is still checked |
 | Segment terminator `!`, or CR/LF with no terminator character | Aldi, Walmart, Kohl's | Already read from the ISA; now covered by tests |
-| Store distribution (`SDQ`) under each line | Fred Meyer, Kohl's | Not split per store; the order is priced at the ship-to in `N1` (or escalates when there is none) |
+| Store distribution (`SDQ`) under each line | Fred Meyer, Kohl's | Not split per store, by decision (2026-12-13): goods go to the DC in `N1*ST`, so the DC's freight (ZOKF) applies; with no ship-to the party escalates |
 | Buyer-only party (`N1*BY`), delivery party (`N1*DA`), ship-to with no ID | Target, Aldi, Newegg | Per-partner qualifiers in the config; no ID means the party escalates, never guessed |
 | Retail price in `CTP*RS` next to the cost price | Albertsons, Target, Kohl's | Ignored; only PO1-04 is the price the customer will pay |
 
 ### Still open (second batch)
 
-- Store-level pricing from `SDQ`: if a customer's freight (ZOKF) differs by store, each store's quantity would need
-  its own expected net. Today the DC price is used.
-- Percent or total allowances could be turned into a rate per unit (total ÷ quantity, or percent × price); that is a
-  business rule to agree with Sales before code does it.
 - Charges on the line (`SAC*C`) could map to ZOKF/ZOKT one day; for now a person decides.

@@ -214,7 +214,7 @@ def downgrade() -> None:
     DROP INDEX IF EXISTS memory.ix_memory_hnsw;
     ALTER TABLE memory.memory_items ALTER COLUMN embedding TYPE vector(1024) USING NULL;
     CREATE INDEX ix_memory_hnsw ON memory.memory_items USING hnsw (embedding vector_cosine_ops);
-    DROP ROLE IF EXISTS svc_orchestrator;
+    DO $$ BEGIN DROP ROLE IF EXISTS svc_orchestrator; EXCEPTION WHEN dependent_objects_still_exist THEN RAISE NOTICE 'role svc_orchestrator kept: another database on this server still uses it'; END $$;
     DELETE FROM iam.role_limits;
     -- back to the 0003 grants for app_api
     REVOKE ALL ON ALL TABLES IN SCHEMA cases, hitl, outbound, memory, master, pricing, kb, iam, ops FROM app_api;

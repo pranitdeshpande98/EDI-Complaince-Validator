@@ -5,8 +5,12 @@ on:
     branches: [master]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
+    name: Lint and tests (unit, adversarial, database security)
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -25,9 +29,101 @@ jobs:
       - uses: astral-sh/setup-uv@v3
       - run: uv python install 3.13
       - run: uv sync
-      - name: Lint
+      - name: Lint (including ruff security rules)
         run: uv run ruff check .
       - name: Config schemas up to date
         run: uv run python -m edi_price.config.models && git diff --exit-code config/schemas
-      - name: Tests (unit, generator, database security)
+      - name: Migrations round-trip
+        run: uv run alembic upgrade head && uv run alembic downgrade base && uv run alembic upgrade head
+      - name: Tests
         run: uv run pytest -q
+
+  web:
+    name: Dashboard build and npm audit
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - name: Known vulnerabilities (high and above fail the build)
+        run: npm audit --audit-level=high
+      - run: npx next build
+
+  security:
+    name: Dependency and secret scans
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0                          # the secret scan reads the whole history
+      - uses: astral-sh/setup-uv@v3
+      - run: uv python install 3.13
+      - name: Python dependencies (pip-audit)
+        run: |
+          uv export --frozen --no-hashes --all-groups --no-emit-project > requirements-audit.txt
+          uvx pip-audit -r requirements-audit.txt --strict
+      - name: Secrets in the git history (gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  ui:
+    name: Browser tests (full stack)
+    runs-on: ubuntu-latest
+    needs: [test, web]
+    env:
+      POSTGRES_PASSWORD: ci-postgres
+      KEYCLOAK_ADMIN_PASSWORD: ci-admin
+      KC_DEMO_PASSWORD: ci-demo-password
+      KC_DIRECTORY_CLIENT_SECRET: ci-directory-secret-not-used-anywhere-else
+      DATABASE_URL: postgresql+psycopg://edi:ci-postgres@localhost:5432/edi
+      DATA_DIR: ./data
+      OIDC_ISSUER: http://localhost:8080/realms/edi-price
+      AGENT_PROVIDER: baseline                      # the free scripted agents: no model, no cost
+      EMBEDDER: hash
+      UI_PASSWORD: ci-demo-password
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v3
+      - run: uv python install 3.13
+      - run: uv sync --group ui
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Postgres and Keycloak
+        run: |
+          docker compose up -d postgres keycloak
+          for i in $(seq 1 90); do curl -sf $OIDC_ISSUER/.well-known/openid-configuration >/dev/null && break; sleep 2; done
+      - name: Data and cases
+        run: |
+          uv run edi-price-migrate
+          uv run synthgen --out data --seed 42
+          uv run edi-price-load-cases --days 14
+          for u in pat morgan alex; do uv run edi-price-users assign --email $u@demo.example --all; done
+      - name: API and dashboard
+        run: |
+          nohup uv run edi-price-api > api.log 2>&1 &
+          cd web && npm ci && NEXT_PUBLIC_API_URL=http://localhost:8000 NEXT_PUBLIC_OIDC_ISSUER=$OIDC_ISSUER npx next build
+          nohup npx next start -p 3000 > ../web.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf localhost:8000/api/health && curl -sf localhost:3000 >/dev/null && break; sleep 2; done
+      - run: uv run --group ui playwright install --with-deps chromium
+      - name: Browser tests
+        run: uv run --group ui pytest e2e/ui -q
+      - name: Screenshots and traces of failed tests
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-failures
+          path: |
+            e2e/ui/artifacts/
+            api.log
+            web.log

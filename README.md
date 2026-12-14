@@ -27,8 +27,42 @@ or deal that proves the correct price, and asks a reviewer what to do.
 | 6b · Access | Sales reps see all customers, live roles from Keycloak, People and access, monthly access review | ✅ |
 | UI polish | Responsive layout (desktop, tablet, phone), paged and sortable lists, loading placeholders, confirmations | ✅ |
 | 6c · UI tests | 34 browser tests: every button and form, each save checked after a reload, roles, phone layout | ✅ |
-| 6c · Security | Adversarial set, security pass, CI, threat model | in progress |
+| 6c · Security | 134 attacks (0 get through, 39 did before), API limits and headers, dashboard CSP, RLS coverage and grants snapshot, CI with scans, threat model | ✅ |
 | 6d | Release | planned |
+
+### Phase 6c, part 2 (attacks and the security pass)
+
+- **Adversarial set:** 134 attacks on every defence ([`docs/adversarial-tests.md`](docs/adversarial-tests.md)).
+  Run against the code before this phase, 39 got through; now none do. They covered:
+  - planted instructions in documents, and a model that obeys them;
+  - hostile reviewer notes and edited emails, and the chat claiming it acted;
+  - hostile EDI files;
+  - forged tokens, probes at other customers' records, and roles reaching beyond their job.
+- **What the attacks found and fixed:**
+  - an injection filter that missed 10 of 12 variants;
+  - a PO number that could steer where a file was written;
+  - a symlink in `landing/` that was followed and copied;
+  - `NaN` and `Infinity` accepted as prices;
+  - email subjects with line breaks;
+  - Spanish credit promises and links in emails;
+  - the chat claiming to have approved or sent things.
+- **API:**
+  - 64 KB body limit;
+  - rate limits (600 a minute per address, 20 model or send calls a minute per person);
+  - security headers;
+  - 500s that show an error id, never internals;
+  - optional `METRICS_TOKEN`.
+- **Dashboard:** Content-Security-Policy (only the API and Keycloak can be reached), and PostCSS patched (npm
+  audit clean).
+- **Database (migration 0008):**
+  - row-level security on three more customer tables;
+  - no role can write the audit log except the hash-chain function.
+- **Database tests:** RLS on every customer table, a reviewed snapshot of every grant, role attributes,
+  `SECURITY DEFINER` search paths, and a tampered audit row being found.
+- **CI:** lint with security rules, migration round-trip, tests, dashboard build and `npm audit`, `pip-audit`,
+  gitleaks over the git history, and the browser suite against a full stack.
+- **Threat model:** assets, actors, trust boundaries, and each threat with its mitigation and test, in
+  [`docs/threat-model.md`](docs/threat-model.md).
 
 ### Phase 6c, part 1 (browser tests)
 

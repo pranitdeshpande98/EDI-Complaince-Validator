@@ -96,6 +96,7 @@ def downgrade() -> None:
     REVOKE ALL ON ALL TABLES IN SCHEMA cases, hitl, master, iam, ops FROM agent_chat, svc_notify;
     REVOKE ALL ON ALL SEQUENCES IN SCHEMA ops FROM svc_notify;
     REVOKE ALL ON SCHEMA cases, hitl, master, iam, ops FROM agent_chat, svc_notify;
-    DROP ROLE IF EXISTS agent_chat;
-    DROP ROLE IF EXISTS svc_notify;
+    -- roles belong to the whole server: keep one another database still uses
+    DO $$ BEGIN DROP ROLE IF EXISTS agent_chat; EXCEPTION WHEN dependent_objects_still_exist THEN RAISE NOTICE 'role agent_chat kept: another database on this server still uses it'; END $$;
+    DO $$ BEGIN DROP ROLE IF EXISTS svc_notify; EXCEPTION WHEN dependent_objects_still_exist THEN RAISE NOTICE 'role svc_notify kept: another database on this server still uses it'; END $$;
     """)

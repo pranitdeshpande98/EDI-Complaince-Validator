@@ -37,6 +37,23 @@ def step(page: Page, name: str):
     return page.locator("ol.steps > li", has=page.get_by_role("heading", name=name))
 
 
+def analyse(page: Page) -> None:
+    """Analyse the case and, when the analysis asks a question this person may answer (two explanations fit,
+    low confidence), answer it as a reviewer would, so the case is ready for review. A question for another
+    role skips the test: the case cannot go further as this person."""
+    page.get_by_role("button", name="Analyse this case").click()
+    expect(page.get_by_role("heading", name="Why the prices differ")).to_be_visible(timeout=60_000)
+    toast(page, re.compile("Analysis finished|has a question for you"))
+    question = step(page, "Answer questions").locator(".notice.wait")
+    if question.count():
+        if question.get_by_role("button").count() == 0:
+            pytest.skip("the analysis asked a question for another role")
+        question.get_by_label("Note (optional)").fill("Checked by the UI test")
+        question.get_by_role("button").first.click()
+        toast(page, "Answer saved.")
+    expect(page.get_by_role("button", name="Approve conclusion")).to_be_enabled()
+
+
 # ---------------------------------------------------------------- case list
 def test_search_filters_sorts_and_pages_the_case_list(as_user, fresh_case):
     case = fresh_case(max_usd=5000)
@@ -79,9 +96,7 @@ def test_analyse_approve_draft_edit_and_send(as_case_user, fresh_case):
     expect(page.get_by_role("button", name="Approve conclusion")).to_be_disabled()     # nothing to approve yet
     expect(page.get_by_role("button", name="Draft the email")).to_be_disabled()
 
-    page.get_by_role("button", name="Analyse this case").click()
-    expect(page.get_by_role("heading", name="Why the prices differ")).to_be_visible(timeout=60_000)
-    toast(page, "Analysis finished.")
+    analyse(page)
     reload(page)
     expect(step(page, "Analyse")).to_contain_text("Done")
 
@@ -122,8 +137,7 @@ def test_record_a_decision_without_contacting_the_customer(as_case_user, fresh_c
     case = fresh_case(max_usd=900)
     page = as_case_user("riley")
     open_case(page, case)
-    page.get_by_role("button", name="Analyse this case").click()
-    expect(page.get_by_role("heading", name="Why the prices differ")).to_be_visible(timeout=60_000)
+    analyse(page)
     page.get_by_label("Decision").select_option("NO_ACTION")
     expect(page.get_by_label("What the customer should hear")).to_have_count(0)
     page.get_by_label("Why (optional)").fill("Customer already agreed on the phone")
@@ -162,8 +176,7 @@ def test_over_the_reps_limit_the_approval_is_refused_with_a_reason(as_case_user,
     case = fresh_case(max_usd=900, amount=7000)                            # sales rep limit is $5,000
     rep = as_case_user("riley")
     open_case(rep, case)
-    rep.get_by_role("button", name="Analyse this case").click()
-    expect(rep.get_by_role("heading", name="Why the prices differ")).to_be_visible(timeout=60_000)
+    analyse(rep)
     rep.get_by_role("button", name="Approve conclusion").click()
     expect(rep.locator("main").get_by_role("alert")).to_contain_text(re.compile("limit|5000|5,000", re.I))
     reload(rep)
@@ -179,8 +192,7 @@ def test_over_ten_thousand_two_different_people_must_approve(as_case_user, fresh
     case = fresh_case(max_usd=900, amount=10_500)
     first = as_case_user("pat")
     open_case(first, case)
-    first.get_by_role("button", name="Analyse this case").click()
-    expect(first.get_by_role("heading", name="Why the prices differ")).to_be_visible(timeout=60_000)
+    analyse(first)
     first.get_by_role("button", name="Approve conclusion").click()
     toast(first, "A second approver must also approve.")
     first.locator(".toast-close").first.click()

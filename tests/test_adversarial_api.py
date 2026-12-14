@@ -244,3 +244,32 @@ def test_oversized_fields_are_refused(api, users, pmlim, field, size):  # noqa: 
     r = client.post(f"/api/cases/{pmlim['case']}/decision", json={"decision": "NO_ACTION", field: "x" * size},
                     headers=H(toks["mgr"]))
     assert r.status_code == 422
+
+
+# ---- 5. races -------------------------------------------------------------------------------------------------
+def test_simultaneous_first_sign_ins_create_one_user(api, keys):  # noqa: F811
+    """The dashboard sends /api/me, /api/queue and more at once on a first sign-in (found by CI on PR #32)."""
+    from concurrent.futures import ThreadPoolExecutor
+    client, url, _ = api
+    t = token(keys[0], "racer", ["EDI_IT"])
+    with ThreadPoolExecutor(8) as pool:
+        codes = list(pool.map(lambda path: client.get(path, headers=H(t)).status_code,
+                              ["/api/me", "/api/queue", "/api/files/issues?state=open", "/api/me"] * 4))
+    assert codes and set(codes) == {200}, codes
+    with psycopg.connect(url) as c:
+        users = c.execute("SELECT count(*) FROM iam.users WHERE external_sub = 'racer'").fetchone()[0]
+        roles = c.execute("SELECT count(*) FROM iam.user_roles r JOIN iam.users u USING (user_id) "
+                          "WHERE u.external_sub = 'racer'").fetchone()[0]
+    assert (users, roles) == (1, 1)
+
+
+def test_an_email_already_linked_to_another_sign_in_is_refused_plainly(api, keys):  # noqa: F811
+    client, _, _ = api
+    first = token(keys[0], "twin-a", ["EDI_IT"])
+    assert client.get("/api/me", headers=H(first)).status_code == 200
+    now = int(time.time())
+    second = jwt.encode({"iss": ISSUER, "sub": "twin-b", "azp": "edi-price-dashboard", "iat": now, "exp": now + 300,
+                         "email": "twin-a@x.example", "name": "Twin", "realm_access": {"roles": ["EDI_IT"]}},
+                        keys[0], algorithm="RS256", headers={"kid": "test-key"})
+    r = client.get("/api/me", headers=H(second))
+    assert r.status_code == 409 and "another sign-in" in r.json()["detail"]
